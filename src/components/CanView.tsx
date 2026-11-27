@@ -10,6 +10,7 @@ import { miningService, CANProductionReport } from '../services/miningService';
 import {
   SciFiCraftingIcon, SciFiSpeedIcon, SciFiWeaponIcon, SciFiNodeIcon, SciFiAtomIcon, SciFiLaserIcon, SciFiTimerIcon
 } from './SciFiIcons';
+import { useTutorialStore } from '../store/useTutorialStore';
 
 interface CanViewProps {
   triggerNotification?: (text: string, e?: any) => void;
@@ -60,6 +61,11 @@ const SKILLS_PER_PAGE = 5;
 export const CanView: React.FC<CanViewProps> = ({ triggerNotification }) => {
   const { t } = useTranslation();
   const { playSfx } = useAudioEngine();
+
+  // GD Tutorial reactive state
+  const isTutActive = useTutorialStore(s => s.isActive);
+  const tutStep = useTutorialStore(s => s.currentStep);
+  const tutAdvancing = useTutorialStore(s => s.isAdvancing);
 
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [canLevel, setCanLevel] = useState<number>(1);
@@ -515,7 +521,16 @@ export const CanView: React.FC<CanViewProps> = ({ triggerNotification }) => {
 
               <div className="my-auto relative flex items-center justify-center py-1">
                 <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 border-dashed border-cyan-500/40 animate-spin-slow absolute inset-0" />
-                <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 border-cyan-400 bg-cyan-950/40 flex items-center justify-center text-xl sm:text-2xl font-black text-white shadow-[0_0_20px_rgba(6,182,212,0.4)] relative z-10">
+                <div
+                  data-tutorial-id="gd-tut-can-core"
+                  className="w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 border-cyan-400 bg-cyan-950/40 flex items-center justify-center text-xl sm:text-2xl font-black text-white shadow-[0_0_20px_rgba(6,182,212,0.4)] relative z-10 cursor-pointer hover:shadow-[0_0_30px_rgba(6,182,212,0.7)] transition-shadow"
+                  onClick={() => {
+                    const tut = useTutorialStore.getState();
+                    if (tut.isActive && tut.currentStep === 4 && !tut.isAdvancing) {
+                      tut.completeCurrentStep(4);
+                    }
+                  }}
+                >
                   {canLevel}
                 </div>
               </div>
@@ -534,6 +549,21 @@ export const CanView: React.FC<CanViewProps> = ({ triggerNotification }) => {
               >
                 {isUpgrading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : t('can.upgrade_node')}
               </button>
+
+              {/* GD Tutorial Fase 4: botón de respaldo para avanzar si el clic en el núcleo falla */}
+              {isTutActive && tutStep === 4 && (
+                <button
+                  onClick={() => {
+                    if (!tutAdvancing) {
+                      useTutorialStore.getState().completeCurrentStep(4);
+                    }
+                  }}
+                  disabled={tutAdvancing}
+                  className="w-full mt-1 py-1.5 bg-gradient-to-r from-[#00f2ff]/20 to-teal-900/40 hover:brightness-125 border border-[#00f2ff]/70 text-[#00f2ff] text-[7.5px] sm:text-[8px] font-black uppercase tracking-widest rounded-lg shadow-[0_0_10px_rgba(0,242,255,0.3)] cursor-pointer transition-all disabled:opacity-40 flex items-center justify-center"
+                >
+                  SINCRONIZAR NÚCLEO C.A.N. &gt;
+                </button>
+              )}
             </div>
           </GalaxyFrame>
 

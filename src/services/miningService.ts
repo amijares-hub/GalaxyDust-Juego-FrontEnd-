@@ -47,6 +47,90 @@ export interface CANProductionReport {
   };
 }
 
+// ============================================================================
+// PROYECCIONES ESTRICTAS DE COLUMNAS REALES (CERO SELECT * / EVITA ERROR 400)
+// ============================================================================
+
+export const MINING_SECTOR_CONFIGS_COLUMNS =
+  'id, sector_code, sector_name, gc, galaxy, star_cluster, star_system, is_minable, base_travel_seconds, base_mining_seconds, base_return_seconds, base_metal_per_cycle, base_crystal_per_cycle, production_boost_multiplier, production_boost_until';
+
+export const USER_DISCOVERED_STARS_COLUMNS =
+  'star_id, discoverer_id, user_id, star_name, sector_coordinates, cluster, discovery_order, discovered_at';
+
+export const ACTIVE_EXPEDITIONS_MINING_COLUMNS =
+  'id, user_id, fleet_name, sector_name, galaxy_cluster, status, expedition_mode, launch_time, started_at, mining_started_at, mining_ends_at, return_started_at, estimated_return_time, expires_at, ship_id, tool_id, equipped_assets, expedition_snapshot, calculated_min_metal, calculated_max_metal, calculated_min_crystal, calculated_max_crystal, pending_metal, pending_crystal, pending_drops, banked_metal, banked_crystal, banked_drops, extracted_metal, extracted_crystal, reward_details, is_claimed, recalled_at';
+
+export interface MiningSectorConfig {
+  id: string;
+  sector_code: string;
+  sector_name: string;
+  gc?: string;
+  galaxy?: string;
+  star_cluster?: string;
+  star_system?: string;
+  is_minable: boolean;
+  base_travel_seconds: number;
+  base_mining_seconds: number;
+  base_return_seconds: number;
+  base_metal_per_cycle: number;
+  base_crystal_per_cycle: number;
+  production_boost_multiplier?: number;
+  production_boost_until?: string | null;
+}
+
+export interface UserDiscoveredStar {
+  star_id: string;
+  discoverer_id?: string;
+  user_id?: string;
+  star_name?: string;
+  sector_coordinates?: any;
+  cluster?: string;
+  discovery_order?: number;
+  discovered_at?: string;
+}
+
+export interface ActiveMiningExpedition {
+  id: string;
+  user_id: string;
+  fleet_name?: string;
+  sector_name: string;
+  galaxy_cluster?: string;
+  status: string;
+  expedition_mode?: string;
+  launch_time?: string;
+  started_at?: string;
+  mining_started_at?: string;
+  mining_ends_at?: string;
+  return_started_at?: string;
+  estimated_return_time: string;
+  expires_at?: string;
+  ship_id?: string;
+  tool_id?: string;
+  equipped_assets?: any[];
+  expedition_snapshot?: any;
+  calculated_min_metal?: number;
+  calculated_max_metal?: number;
+  calculated_min_crystal?: number;
+  calculated_max_crystal?: number;
+  pending_metal?: number;
+  pending_crystal?: number;
+  pending_drops?: any;
+  banked_metal?: number;
+  banked_crystal?: number;
+  banked_drops?: any;
+  extracted_metal?: number;
+  extracted_crystal?: number;
+  reward_details?: any;
+  is_claimed?: boolean;
+  recalled_at?: string;
+}
+
+export interface MiningHeartbeatResult {
+  active_players_15m: number;
+  server_time: string;
+  server_time_ms: number;
+}
+
 // Configuración de almacenamiento base del jugador
 const BASE_STORAGE = {
   metal: 10000,
@@ -54,6 +138,10 @@ const BASE_STORAGE = {
   deuterium: 2500,
   dark_matter: 100
 };
+
+// ── CACHÉ EN MEMORIA PARA CATÁLOGOS SEMILLA (CERO EGRESS REPETIDO) ──
+let seedShipsCache: Map<string, any> | null = null;
+let seedToolsCache: Map<string, any> | null = null;
 
 // ============================================================================
 // MOTOR MAESTRO MINING SERVICE
@@ -381,5 +469,286 @@ export const miningService = {
     const minutes = String(now.getUTCMinutes()).padStart(2, '0');
     const seconds = String(now.getUTCSeconds()).padStart(2, '0');
     return `${hours}:${minutes}:${seconds} UTC`;
+  },
+
+  /**
+   * 📡 Obtiene la configuración de sectores minables con proyección estricta de columnas
+   */
+  async fetchMiningSectorConfigs(): Promise<MiningSectorConfig[]> {
+    try {
+      const { data, error } = await supabase
+        .from('mining_sector_configs')
+        .select(MINING_SECTOR_CONFIGS_COLUMNS)
+        .order('sector_name', { ascending: true });
+
+      if (error) {
+        console.warn('[MINING] Aviso al consultar mining_sector_configs:', error.message);
+        return [];
+      }
+      return (data as MiningSectorConfig[]) || [];
+    } catch (err) {
+      console.warn('[MINING] Excepción en fetchMiningSectorConfigs:', err);
+      return [];
+    }
+  },
+
+  /**
+   * 🌟 Obtiene estrellas descubiertas por el jugador con proyección estricta y fallback
+   */
+  async fetchUserDiscoveredStars(userId: string): Promise<UserDiscoveredStar[]> {
+    if (!userId) return [];
+    try {
+      const { data, error } = await supabase
+        .from('user_discovered_stars')
+        .select(USER_DISCOVERED_STARS_COLUMNS)
+        .or(`discoverer_id.eq.${userId},user_id.eq.${userId}`)
+        .order('discovery_order', { ascending: true });
+
+      if (!error && Array.isArray(data)) {
+        return data as UserDiscoveredStar[];
+      }
+
+      console.warn('[MINING] Aviso al consultar user_discovered_stars, usando fallback:', error?.message);
+
+      // Fallback a columnas esenciales si falla alguna columna extendida
+      const { data: fallbackData } = await supabase
+        .from('user_discovered_stars')
+        .select('star_id, discoverer_id, user_id, star_name, cluster')
+        .or(`discoverer_id.eq.${userId},user_id.eq.${userId}`);
+
+      return (fallbackData as UserDiscoveredStar[]) || [];
+    } catch (err) {
+      console.warn('[MINING] Excepción en fetchUserDiscoveredStars:', err);
+      return [];
+    }
+  },
+
+  /**
+   * 🚀 Obtiene expediciones de minería activas con fallback limpio y sin bucles ante errores 400
+   */
+  async fetchActiveMiningExpeditions(userId: string): Promise<ActiveMiningExpedition[]> {
+    if (!userId) return [];
+    try {
+      // 1. Intento con proyección extendida
+      const { data, error } = await supabase
+        .from('active_expeditions')
+        .select(ACTIVE_EXPEDITIONS_MINING_COLUMNS)
+        .eq('user_id', userId)
+        .neq('status', 'CLAIMED')
+        .order('launch_time', { ascending: false });
+
+      if (!error && Array.isArray(data)) {
+        return data as ActiveMiningExpedition[];
+      }
+
+      console.warn('[MINING] Fallo en proyección extendida de active_expeditions (400), aplicando fallback seguro:', error?.message);
+
+      // 2. Fallback limpio y sin bucles con columnas básicas
+      const BASIC_COLS = 'id, user_id, fleet_name, sector_name, galaxy_cluster, status, launch_time, estimated_return_time, ship_id, tool_id, equipped_assets, is_claimed';
+      const { data: fallbackData, error: fallbackError } = await supabase
+        .from('active_expeditions')
+        .select(BASIC_COLS)
+        .eq('user_id', userId)
+        .neq('status', 'CLAIMED')
+        .order('launch_time', { ascending: false });
+
+      if (!fallbackError && Array.isArray(fallbackData)) {
+        return fallbackData as ActiveMiningExpedition[];
+      }
+
+      // 3. Fallback núcleo mínimo garantizado por la migración base
+      const CORE_COLS = 'id, user_id, sector_name, status, launch_time, estimated_return_time';
+      const { data: coreData } = await supabase
+        .from('active_expeditions')
+        .select(CORE_COLS)
+        .eq('user_id', userId)
+        .neq('status', 'CLAIMED')
+        .order('launch_time', { ascending: false });
+
+      return (coreData as ActiveMiningExpedition[]) || [];
+    } catch (err) {
+      console.warn('[MINING] Excepción en fetchActiveMiningExpeditions:', err);
+      return [];
+    }
+  },
+
+  /**
+   * 🛸 Obtiene y cachea el catálogo semilla de naves en memoria (0 egress repetido)
+   */
+  async getOrFetchSeedShips(): Promise<Map<string, any>> {
+    if (seedShipsCache && seedShipsCache.size > 0) {
+      return seedShipsCache;
+    }
+    const map = new Map<string, any>();
+    try {
+      const { data, error } = await supabase.from('seed_ships').select('*');
+      if (!error && Array.isArray(data)) {
+        data.forEach((s: any) => {
+          [s.id, s.ship_id, s.id_ship].forEach((k) => {
+            if (k !== undefined && k !== null) map.set(String(k), s);
+          });
+        });
+        seedShipsCache = map;
+      }
+    } catch (e) {
+      console.warn('[MINING] Error al cachear seed_ships:', e);
+    }
+    return map;
+  },
+
+  /**
+   * 🛠️ Obtiene y cachea el catálogo semilla de herramientas en memoria (0 egress repetido)
+   */
+  async getOrFetchSeedTools(): Promise<Map<string, any>> {
+    if (seedToolsCache && seedToolsCache.size > 0) {
+      return seedToolsCache;
+    }
+    const map = new Map<string, any>();
+    try {
+      const { data, error } = await supabase.from('seed_tools').select('*');
+      if (!error && Array.isArray(data)) {
+        data.forEach((t: any) => {
+          [t.id, t.tool_id, t.id_tool].forEach((k) => {
+            if (k !== undefined && k !== null) map.set(String(k), t);
+          });
+        });
+        seedToolsCache = map;
+      }
+    } catch (e) {
+      console.warn('[MINING] Error al cachear seed_tools:', e);
+    }
+    return map;
+  },
+
+  /**
+   * 🚀 Consulta naves del usuario proyectando columnas verificadas sin join de PostgREST
+   */
+  async fetchUserShipsRaw(userId: string): Promise<any[]> {
+    if (!userId) return [];
+    try {
+      const SAFE_SHIP_COLS =
+        'id, user_id, ship_id, id_ship, ship_name, name_ship, name, on_air, health, max_health, percentage_health, level, current_level, rarity, ship_role, role, image_url, image, icon_url';
+      const { data, error } = await supabase
+        .from('user_ships')
+        .select(SAFE_SHIP_COLS)
+        .eq('user_id', userId);
+
+      if (!error && Array.isArray(data)) {
+        return data;
+      }
+
+      // Fallback a columnas mínimas
+      const { data: fallbackData } = await supabase
+        .from('user_ships')
+        .select('id, user_id, ship_id, id_ship, on_air, current_level, quantity')
+        .eq('user_id', userId);
+
+      return fallbackData || [];
+    } catch (err) {
+      console.warn('[MINING] Error al consultar user_ships:', err);
+      return [];
+    }
+  },
+
+  /**
+   * ⛏️ Consulta herramientas del usuario sin filtros ciegos en cliente
+   */
+  async fetchUserToolsRaw(userId: string): Promise<any[]> {
+    if (!userId) return [];
+    try {
+      const { data, error } = await supabase
+        .from('user_tools')
+        .select('id, user_id, tool_id, level, quantity')
+        .eq('user_id', userId);
+
+      if (!error && Array.isArray(data)) {
+        return data;
+      }
+
+      const { data: fallbackData } = await supabase
+        .from('user_tools')
+        .select('*')
+        .eq('user_id', userId);
+
+      return fallbackData || [];
+    } catch (err) {
+      console.warn('[MINING] Error al consultar user_tools:', err);
+      return [];
+    }
+  },
+
+  /**
+   * ❤️ Heartbeat del jugador y KPI de usuarios activos (máximo 1 vez cada 60s)
+   */
+  async heartbeatActivePlayer(): Promise<MiningHeartbeatResult> {
+    try {
+      const { data, error } = await supabase.rpc('heartbeat_active_player');
+      if (!error && data !== null && data !== undefined) {
+        const count = typeof data === 'number'
+          ? data
+          : (data.active_players_15m ?? data.active_players ?? 1);
+        const serverTime = (typeof data === 'object' && data.server_time)
+          ? data.server_time
+          : new Date().toISOString();
+        const serverTimeMs = new Date(serverTime).getTime();
+
+        return {
+          active_players_15m: Number(count) || 1,
+          server_time: serverTime,
+          server_time_ms: isNaN(serverTimeMs) ? Date.now() : serverTimeMs,
+        };
+      }
+    } catch (e) {
+      // Fallback
+    }
+
+    const fallbackCount = await miningService.getActivePlayersCount();
+    return {
+      active_players_15m: fallbackCount,
+      server_time: new Date().toISOString(),
+      server_time_ms: Date.now(),
+    };
+  },
+
+  /**
+   * 🛡️ RPC Anti-Exploit: Lanzamiento de expedición de minería
+   */
+  async launchMiningExpeditionSecure(
+    sectorCode: string,
+    shipIds: string[],
+    toolId: string | null
+  ) {
+    return await supabase.rpc('launch_mining_expedition_secure', {
+      p_sector_code: sectorCode,
+      p_ship_ids: shipIds,
+      p_tool_id: toolId || null,
+    });
+  },
+
+  /**
+   * 🛡️ RPC Anti-Exploit: Retorno anticipado de expedición de minería
+   */
+  async recallMiningExpeditionSecure(expeditionId: string) {
+    return await supabase.rpc('recall_mining_expedition_secure', {
+      p_expedition_id: expeditionId,
+    });
+  },
+
+  /**
+   * 🛡️ RPC Anti-Exploit: Consolidación y sincronización de estado de expedición
+   */
+  async syncMiningExpeditionState(expeditionId: string) {
+    return await supabase.rpc('sync_mining_expedition_state', {
+      p_expedition_id: expeditionId,
+    });
+  },
+
+  /**
+   * 🛡️ RPC Anti-Exploit: Reclamo seguro de expedición de minería
+   */
+  async claimMiningExpeditionSecure(expeditionId: string) {
+    return await supabase.rpc('claim_mining_expedition_secure', {
+      p_expedition_id: expeditionId,
+    });
   }
 };

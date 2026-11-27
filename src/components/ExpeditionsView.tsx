@@ -9,6 +9,8 @@ import { supabase } from '../lib/supabase';
 import { useAudioEngine } from '../hooks/useAudioEngine';
 import { GalaxyFrame } from './CanView';
 import { stackAssets, StackedAsset } from '../utils/assetStacker';
+import { useTutorialStore } from '../store/useTutorialStore';
+import { MiningView } from './MiningView';
 
 export interface Asset {
   id: string;
@@ -162,7 +164,7 @@ export type LeftMenuCategory = 'Fleets' | 'Naves' | 'Astrobots' | 'Tools' | 'Con
 export type SelectionStep = 'GC' | 'GAL' | 'SC' | 'SS' | 'PLANETA';
 
 export interface ExpeditionViewProps {
-  initialView?: 'selection' | 'flights';
+  initialView?: 'selection' | 'flights' | 'mining';
   onBack?: () => void;
   triggerNotification?: (text: string, payload?: any) => void;
 }
@@ -209,6 +211,10 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
 }) => {
   const { t } = useTranslation();
   const { playSfx } = useAudioEngine();
+
+  const [viewMode, setViewMode] = useState<'expeditions' | 'mining'>(
+    initialView === 'mining' ? 'mining' : 'expeditions'
+  );
 
   const [currentStep, setCurrentStep] = useState<SelectionStep>('GC');
   const [selectedGC, setSelectedGC] = useState<string | null>(null);
@@ -326,6 +332,15 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
   const selectedRightGroup = useMemo(() => {
     const rawRight = selectedAssets.filter(a => isToolAsset(a.type) || isLicenseAsset(a.type) || String(a.type || '').toLowerCase().includes('consum'));
     return stackAssets(rawRight);
+  }, [selectedAssets]);
+
+  // ── GD TUTORIAL: Sincronizar conteos de nave/tool al store en Fase 2 ──
+  useEffect(() => {
+    const tut = useTutorialStore.getState();
+    if (!tut.isActive || tut.currentStep !== 2) return;
+    const shipCount = selectedAssets.filter(a => isShipAsset(a.type)).length;
+    const toolCount = selectedAssets.filter(a => isToolAsset(a.type)).length;
+    useTutorialStore.getState().setExpedFleetCounts(shipCount, toolCount);
   }, [selectedAssets]);
 
   const activeGcObject = useMemo(() => {
@@ -888,15 +903,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
       ): Promise<Asset[]> => {
         try {
           let query = supabase.from(userTable).select('*');
-          if (userTable === 'user_ships') {
-            if (legacyUserId !== null) {
-              query = query.or(`user_id.eq.${userId},id_user.eq.${legacyUserId}`);
-            } else {
-              query = query.eq('user_id', userId);
-            }
-          } else {
-            query = query.eq('user_id', userId);
-          }
+          query = query.eq('user_id', userId);
 
           const { data: userRows } = await query;
           if (!userRows || userRows.length === 0) return [];
@@ -1227,6 +1234,28 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
         throw new Error(rpcData.error || rpcData.message || 'Error al iniciar la expedición. Revisa los requisitos del clúster.');
       }
 
+      // Si el GD Tutorial está en Fase 2 (Matriz de Despliegue), acelerar el vuelo a 15 segundos y avanzar paso
+      const tutState = useTutorialStore.getState();
+      if (tutState.isActive && tutState.currentStep === 2) {
+        const newExpId = rpcData?.expedition_id || rpcData?.id;
+        const fastReturnTime = new Date(Date.now() + 15 * 1000).toISOString();
+        if (newExpId) {
+          await supabase
+            .from('active_expeditions')
+            .update({ estimated_return_time: fastReturnTime })
+            .eq('id', newExpId);
+        } else {
+          // Si la RPC no devolvió el ID exacto, actualizar la última creada por el usuario
+          await supabase
+            .from('active_expeditions')
+            .update({ estimated_return_time: fastReturnTime })
+            .eq('user_id', currentUser.id)
+            .order('created_at', { ascending: false })
+            .limit(1);
+        }
+        await tutState.completeCurrentStep(2);
+      }
+
       setIsStartJourneyOpen(false);
       setSelectedAssets([]);
       setIsDispatchPanelActive(false);
@@ -1326,6 +1355,16 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
           });
         }
 
+        // Si el GD Tutorial está en Fase 3 (Extracción Orbital), avanzar paso
+        const tutState = useTutorialStore.getState();
+        if (tutState.isActive && tutState.currentStep === 3) {
+          await tutState.completeCurrentStep(3);
+          // Auto-cerrar el modal de vuelos tras el claim del tutorial
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('gd_close_flights_modal'));
+          }
+        }
+
         await syncDatabaseData();
       } else {
         throw new Error(data?.error || 'Reclamo rechazado por el servidor.');
@@ -1413,6 +1452,21 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
     }
   };
 
+  // ⛏️ VISTA DEDICADA DE MINERÍA ORBITAL
+  if (viewMode === 'mining') {
+    return (
+      <MiningView
+        onBack={() => {
+          setViewMode('expeditions');
+          if (initialView === 'flights' && onBack) {
+            onBack();
+          }
+        }}
+        triggerNotification={triggerNotification}
+      />
+    );
+  }
+
   // 🎯 VISTA 1: FLEET IN FLIGHT (CON MARCO EXPANDIDO)
   if (initialView === 'flights') {
     return (
@@ -1483,6 +1537,15 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                   </button>
                 );
               })}
+
+              {activeFlightCategory === 'MINING' && (
+                <button
+                  onClick={() => { playSfx(880); setViewMode('mining'); }}
+                  className="px-2.5 py-1 bg-amber-950/80 hover:bg-amber-900 border border-amber-500/80 text-amber-300 rounded-lg text-[8px] font-black uppercase tracking-wider flex items-center gap-1 shadow-[0_0_8px_rgba(245,158,11,0.3)] cursor-pointer shrink-0 transition-all active:scale-95"
+                >
+                  <Pickaxe className="w-3 h-3 text-amber-400" /> ABRIR CENTRO DE MINERÍA
+                </button>
+              )}
             </div>
           </div>
 
@@ -1717,6 +1780,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                       <div className="flex items-center gap-2">
                         {isFlightFinished && (
                           <button
+                            data-tutorial-id="gd-tut-claim-expedition"
                             onClick={() => handleClaimExpeditionRewards(exp)}
                             disabled={claimingExpeditionId === exp.id}
                             className="px-4 py-1 bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white font-black text-[9px] uppercase tracking-wider rounded border border-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.5)] cursor-pointer transition-all active:scale-95 disabled:opacity-50"
@@ -1881,20 +1945,39 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
             <div className="w-full sm:w-[300px] shrink-0 border border-cyan-500/20 bg-[#05070a] rounded-xl p-2 flex flex-col justify-between shadow-2xl h-auto">
               <div className="flex flex-col gap-2">
                 
-                <div className="flex items-center justify-between border-b border-cyan-950 pb-2 text-left">
-                  <div className="flex items-center gap-2">
-                    <MapPin className="w-4 h-4 text-cyan-400 animate-bounce" />
-                    <span className="text-[11px] font-black tracking-widest text-white uppercase">SELECCIONA COORDENADAS GC</span>
+                {/* CONMUTADOR PRINCIPAL: EXPLORACIÓN vs MINERÍA ORBITAL */}
+                <div className="flex items-center justify-between border-b border-cyan-950 pb-2 text-left gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 p-0.5 bg-black/60 border border-cyan-950 rounded-lg">
+                    <button
+                      onClick={() => { playSfx(660); setViewMode('expeditions'); }}
+                      className="px-3 py-1 rounded text-[8.5px] font-mono uppercase font-bold transition-all cursor-pointer bg-cyan-950 text-cyan-300 border border-cyan-500 shadow-sm font-black"
+                    >
+                      🚀 EXPLORACIÓN Y CONQUISTA
+                    </button>
+                    <button
+                      data-tutorial-id="gd-tut-switch-mining"
+                      onClick={() => { playSfx(880); setViewMode('mining'); }}
+                      className="px-3 py-1 rounded text-[8.5px] font-mono uppercase font-bold transition-all cursor-pointer flex items-center gap-1 text-amber-400/80 hover:text-amber-300 hover:bg-amber-950/30"
+                    >
+                      <Pickaxe className="w-3 h-3" /> MINERÍA ORBITAL
+                    </button>
                   </div>
 
-                  {(selectedGC || selectedGAL || selectedSC || selectedSS || selectedPlanet) && (
-                    <button
-                      onClick={handleStepBack}
-                      className="flex items-center gap-1 px-2.5 py-1 border border-cyan-500/40 hover:border-cyan-400 text-cyan-300 text-[8px] font-extrabold tracking-widest uppercase rounded-lg bg-cyan-950/80 hover:bg-cyan-900/90 transition-all cursor-pointer shadow-md"
-                    >
-                      <CornerUpLeft className="w-3 h-3 text-cyan-400" /> VOLVER
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    <div className="hidden sm:flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-cyan-400 animate-bounce" />
+                      <span className="text-[10px] font-black tracking-widest text-white uppercase">COORDENADAS GC</span>
+                    </div>
+
+                    {(selectedGC || selectedGAL || selectedSC || selectedSS || selectedPlanet) && (
+                      <button
+                        onClick={handleStepBack}
+                        className="flex items-center gap-1 px-2.5 py-1 border border-cyan-500/40 hover:border-cyan-400 text-cyan-300 text-[8px] font-extrabold tracking-widest uppercase rounded-lg bg-cyan-950/80 hover:bg-cyan-900/90 transition-all cursor-pointer shadow-md"
+                      >
+                        <CornerUpLeft className="w-3 h-3 text-cyan-400" /> VOLVER
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-5 gap-1 bg-black/60 p-1 rounded-lg border border-cyan-950 text-[8.5px] font-bold text-center uppercase">
@@ -1999,11 +2082,12 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                     dbGalaxies.length === 0 ? (
                       <div className="p-4 text-center text-zinc-600 text-[9px] uppercase italic">No hay galaxias en este GC.</div>
                     ) : (
-                      dbGalaxies.map((gal) => {
+                      dbGalaxies.map((gal, galIdx) => {
                         const isSelected = selectedGAL === gal.id;
                         return (
                           <button 
                             key={gal.id} 
+                            data-tutorial-id={galIdx === 0 ? "gd-tut-galaxy-1" : undefined}
                             onClick={() => {
                               playSfx(880);
                               setSelectedGAL(gal.id);
@@ -2027,11 +2111,12 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                     dbStarClusters.length === 0 ? (
                       <div className="p-4 text-center text-zinc-600 text-[9px] uppercase italic">No hay Star Clusters en esta galaxia.</div>
                     ) : (
-                      dbStarClusters.map((sc) => {
+                      dbStarClusters.map((sc, scIdx) => {
                         const isSelected = selectedSC === sc.id;
                         return (
                           <button 
-                            key={sc.id} 
+                            key={sc.id}
+                            data-tutorial-id={scIdx === 0 ? "gd-tut-starcluster-1" : undefined}
                             onClick={() => {
                               playSfx(880);
                               setSelectedSC(sc.id);
@@ -2055,6 +2140,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                           No has descubierto ningún Star System en este Star Cluster
                         </p>
                         <button
+                          data-tutorial-id="gd-tut-armar-flota"
                           onClick={() => { playSfx(880); setIsDispatchPanelActive(true); }}
                           className="w-full py-2.5 bg-gradient-to-r from-cyan-600 to-teal-600 border border-cyan-400 text-white font-black text-[9px] uppercase rounded-lg shadow-lg cursor-pointer hover:brightness-110 active:scale-95 transition-all"
                         >
@@ -2144,6 +2230,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
               <div className="flex-shrink-0 w-full border-t border-cyan-500/30 flex items-center justify-center p-2 sm:p-4 bg-[#020508]/80">
                 {selectedSC && (
                   <button
+                    data-tutorial-id="gd-tut-armar-flota"
                     onClick={() => { playSfx(880); setIsDispatchPanelActive(true); }}
                     className="px-8 py-3.5 bg-gradient-to-r from-cyan-600 to-teal-600 border border-cyan-400 text-white text-[11px] font-black uppercase rounded-lg shadow-lg cursor-pointer hover:brightness-110 active:scale-95 transition-all"
                   >
@@ -2166,6 +2253,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                 {leftMenuOptions.map((opt) => (
                   <button
                     key={opt}
+                    data-tutorial-id={opt === 'Tools' ? "gd-tut-exp-tab-tools" : undefined}
                     onClick={() => { playSfx(660); setCurrentLeftCategory(opt as LeftMenuCategory); }}
                     className={`w-full text-left px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs font-bold uppercase border cursor-pointer flex items-center gap-1.5 ${
                       currentLeftCategory === opt ? 'bg-cyan-950 text-cyan-300 border-cyan-500/60 font-black' : 'bg-[#0a0f14] text-zinc-400 border-transparent hover:text-zinc-200'
@@ -2207,6 +2295,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                  </div>
 
                 <button
+                  data-tutorial-id="gd-tut-launch-expedition"
                   onClick={handleOpenJourneyModal}
                   className="shrink-0 w-full py-1.5 sm:py-2 text-xs font-bold hud-chamfer-sm bg-gradient-to-r from-cyan-600 to-teal-600 text-white uppercase rounded border border-cyan-400 shadow-lg cursor-pointer hover:brightness-110 active:scale-95 transition-all"
                 >
@@ -2274,7 +2363,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                       {assetSearchQuery ? `SIN COINCIDENCIAS PARA "${assetSearchQuery.toUpperCase()}"` : `SIN ACTIVOS EN [${currentLeftCategory.toUpperCase()}]`}
                     </div>
                   ) : (
-                    stackedInventory.map(stack => {
+                    stackedInventory.map((stack, stackIdx) => {
                       const asset = stack.representative;
                       const selectedRowIds = new Set(selectedAssets.map(a => a.id));
                       
@@ -2303,6 +2392,13 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                       return (
                         <div
                           key={stack.stackKey}
+                          data-tutorial-id={
+                            stackIdx === 0
+                              ? isTool
+                                ? "gd-tut-exp-first-tool"
+                                : "gd-tut-exp-first-ship"
+                              : undefined
+                          }
                           onClick={() => {
                             if (allInFlight) {
                               playSfx(300);
@@ -2649,7 +2745,14 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
               )}
 
               <div className="grid grid-cols-2 gap-3 pt-2">
-                <button onClick={executeLaunchTransaction} disabled={loading} className="py-2.5 bg-cyan-950 border border-cyan-500 text-cyan-300 text-[10px] font-black uppercase rounded-lg hover:bg-cyan-900 cursor-pointer">{t('expeditions.confirm_journey')}</button>
+                <button
+                  data-tutorial-id="gd-tut-confirm-voyage"
+                  onClick={executeLaunchTransaction}
+                  disabled={loading}
+                  className="py-2.5 bg-cyan-950 border border-cyan-500 text-cyan-300 text-[10px] font-black uppercase rounded-lg hover:bg-cyan-900 cursor-pointer"
+                >
+                  {t('expeditions.confirm_journey')}
+                </button>
                 <button onClick={() => { playSfx(440); setIsStartJourneyOpen(false); }} className="py-2.5 bg-black border border-zinc-800 text-zinc-500 text-[10px] font-black uppercase rounded-lg hover:bg-zinc-900 cursor-pointer">{t('expeditions.cancel')}</button>
               </div>
             </div>

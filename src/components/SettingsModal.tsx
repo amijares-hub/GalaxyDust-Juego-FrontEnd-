@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAudioEngine } from '../hooks/useAudioEngine';
+import { useTutorialStore } from '../store/useTutorialStore';
 import { GalaxyFrame } from './CanView';
 
 interface SettingsModalProps {
@@ -158,25 +159,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* SECCIÓN 3: TUTORIAL Y REINICIO DE GUÍA */}
-              {onOpenTutorial && (
-                <div className="bg-[#05080c] border border-cyan-950 p-3 rounded-xl flex items-center justify-between">
-                  <div>
-                    <span className="text-[9px] font-black tracking-wider uppercase text-cyan-300 block">
-                      TUTORIAL DEL JUGADOR
-                    </span>
-                    <span className="text-[7.5px] text-zinc-500 uppercase">
-                      Reabrir la inducción táctica paso a paso
-                    </span>
-                  </div>
+              <div className="bg-[#05080c] border border-cyan-950 p-3 rounded-xl flex items-center justify-between">
+                <div>
+                  <span className="text-[9px] font-black tracking-wider uppercase text-cyan-300 block">
+                    GD TUTORIAL // ENTRENAMIENTO TÁCTICO
+                  </span>
+                  <span className="text-[7.5px] text-zinc-500 uppercase">
+                    {useTutorialStore.getState().isCompleted
+                      ? 'Guía completada. Puedes iniciar una simulación de repaso.'
+                      : useTutorialStore.getState().isActive
+                      ? 'Calibración en curso. Puedes pausarla o reiniciar.'
+                      : 'Calibración pausada. Reanuda desde la fase actual.'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {!useTutorialStore.getState().isCompleted && !useTutorialStore.getState().isActive && (
+                    <button
+                      onClick={() => {
+                        playSfx(660);
+                        useTutorialStore.getState().resumeTutorial();
+                        onClose();
+                        if (triggerNotification) {
+                          triggerNotification('🛰️ CALIBRACIÓN TÁCTICA REANUDADA');
+                        }
+                      }}
+                      className="px-3 py-1.5 bg-[#00f2ff]/15 hover:bg-[#00f2ff]/25 border border-[#00f2ff] text-[#00f2ff] text-[8px] font-black uppercase rounded-lg transition-all cursor-pointer shadow-[0_0_10px_rgba(0,242,255,0.3)]"
+                    >
+                      [ REANUDAR FASE 0{useTutorialStore.getState().currentStep + 1} ]
+                    </button>
+                  )}
                   <button
-                    onClick={() => { playSfx(660); onOpenTutorial(); }}
-                    className="px-3 py-1 bg-cyan-950/70 hover:bg-cyan-900 border border-cyan-500/50 text-cyan-300 text-[8px] font-black uppercase rounded-lg transition-all flex items-center gap-1.5 cursor-pointer shadow"
+                    onClick={() => {
+                      playSfx(660);
+                      useTutorialStore.getState().startReplay();
+                      onClose();
+                      if (triggerNotification) {
+                        triggerNotification('🎓 GD TUTORIAL INICIADO EN MODO SIMULACIÓN');
+                      }
+                    }}
+                    className="px-3 py-1.5 bg-gradient-to-r from-cyan-950 to-teal-950 hover:from-cyan-900 hover:to-teal-900 border border-cyan-400 text-cyan-300 text-[8px] font-black uppercase rounded-lg transition-all flex items-center gap-1.5 cursor-pointer shadow-[0_0_12px_rgba(6,182,212,0.3)]"
                   >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>VER GUÍA</span>
+                    <BookOpen className="w-3.5 h-3.5 text-cyan-300" />
+                    <span>INICIAR / REPETIR GD TUTORIAL</span>
                   </button>
                 </div>
-              )}
+              </div>
 
               {/* Pie de modal */}
               <div className="pt-2 border-t border-cyan-950 flex justify-end">

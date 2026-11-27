@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { getCachedMediaUrl } from '../lib/assetCache';
 
 const AUDIO_MUTED_KEY = 'gd_audio_muted';
 const AUDIO_VOLUME_KEY = 'gd_audio_volume';
@@ -29,6 +30,19 @@ function getBgAudio(url: string = DEFAULT_BGM_URL): HTMLAudioElement | null {
     globalBgAudio = new Audio(url);
     globalBgAudio.loop = true;
     globalBgAudio.preload = 'auto';
+
+    // Resolver BGM desde la caché persistente en disco (0 Egress en reproducciones repetidas)
+    getCachedMediaUrl(url).then((cached) => {
+      if (globalBgAudio && cached && globalBgAudio.src !== cached) {
+        const wasPlaying = !globalBgAudio.paused;
+        const currentTime = globalBgAudio.currentTime;
+        globalBgAudio.src = cached;
+        if (wasPlaying) {
+          globalBgAudio.currentTime = currentTime;
+          globalBgAudio.play().catch(() => {});
+        }
+      }
+    });
 
     // Diagnóstico de carga de audio
     globalBgAudio.addEventListener('error', (e) => {
@@ -127,6 +141,13 @@ export const useAudioEngine = (defaultBgmUrl: string = DEFAULT_BGM_URL) => {
     if (customUrl && bg.src !== customUrl) {
       bg.src = customUrl;
     }
+    // Asegurar resolución desde caché local de disco
+    const targetUrl = customUrl || defaultBgmUrl;
+    getCachedMediaUrl(targetUrl).then((cached) => {
+      if (bg && cached && bg.src !== cached) {
+        bg.src = cached;
+      }
+    });
 
     bg.muted = isMuted;
     bg.volume = isMuted ? 0 : volume * 0.5;
@@ -259,9 +280,11 @@ export const useAudioEngine = (defaultBgmUrl: string = DEFAULT_BGM_URL) => {
       // Si es una cadena
       if (typeof soundOrFreq === 'string') {
         if (soundOrFreq.startsWith('http') || soundOrFreq.startsWith('/') || soundOrFreq.startsWith('./')) {
-          const a = new Audio(soundOrFreq);
-          a.volume = volume;
-          a.play().catch(() => {});
+          getCachedMediaUrl(soundOrFreq).then((cached) => {
+            const a = new Audio(cached);
+            a.volume = volume;
+            a.play().catch(() => {});
+          });
           return;
         }
 

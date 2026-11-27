@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Bell, Settings, User, Lock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useTutorialStore } from '../store/useTutorialStore';
 
 interface HeaderProps {
   userProfile?: any;
@@ -190,9 +191,18 @@ export const Header: React.FC<HeaderProps> = ({
             );
           }
 
+          const tutorialMap: Record<string, string> = {
+            MAIN: 'gd-tut-nav-principal',
+            CAN: 'gd-tut-nav-can',
+            EXPEDITIONS: 'gd-tut-nav-expedicion',
+            INVENTORY: 'gd-tut-nav-inventario',
+          };
+          const tutorialId = tutorialMap[tab.id];
+
           return (
             <button
               key={tab.id}
+              data-tutorial-id={tutorialId}
               onClick={() => onSelectTab && onSelectTab(tab.id)}
               className={`text-xs sm:text-sm font-bold tracking-wider px-3 sm:px-4 py-1.5 rounded-md uppercase transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 isActive
@@ -239,7 +249,15 @@ export const Header: React.FC<HeaderProps> = ({
         {/* DROPDOWN RECURSOS */}
         <div className="relative" ref={resourceRef}>
           <button
-            onClick={() => toggleDropdown('RECURSOS')}
+            data-tutorial-id="gd-tut-nav-recursos"
+            onClick={() => {
+              toggleDropdown('RECURSOS');
+              // GD Tutorial Fase 4: marcar RECURSOS como chequeado
+              const tut = useTutorialStore.getState();
+              if (tut.isActive && tut.currentStep === 4 && !tut.recursosChecked) {
+                tut.setRecursosChecked(true);
+              }
+            }}
             className={`px-2.5 py-1 rounded text-[10px] sm:text-[11px] font-bold uppercase tracking-wider transition-all cursor-pointer border ${
               openDropdown === 'RECURSOS'
                 ? 'bg-cyan-950/90 text-cyan-300 border-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.3)]'

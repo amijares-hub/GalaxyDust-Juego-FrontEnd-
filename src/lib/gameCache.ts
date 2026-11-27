@@ -2,6 +2,8 @@ import { supabase } from './supabase';
 
 const CACHE_KEY_PREFIX = 'GD_GAME_CACHE_';
 const CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutos de validez en memoria local
+const CATALOGS_CACHE_KEY = 'gd_catalogs_v1';
+const CATALOGS_TTL_MS = 1000 * 60 * 60 * 24; // 24 horas de validez para catálogos estáticos
 
 // Assets multimedia críticos que se precargarán en RAM
 const CRITICAL_ASSETS = [
@@ -35,6 +37,69 @@ export const setCachedData = (key: string, data: any) => {
         );
     } catch (e) {
         console.warn("No se pudo guardar en caché local:", e);
+    }
+};
+
+export interface GameCatalogs {
+    ships?: any[];
+    tools?: any[];
+    [key: string]: any;
+}
+
+/**
+ * 📦 Caché local de catálogos estáticos (seed_ships, seed_tools) con TTL de 24 horas
+ * Intenta invocar la RPC compacta 'get_game_catalogs_compact'.
+ * Si no existe o falla, ejecuta fallback a seed_ships y seed_tools en paralelo.
+ */
+export const getCachedCatalogs = async (): Promise<GameCatalogs> => {
+    try {
+        const raw = localStorage.getItem(CATALOGS_CACHE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Date.now() - parsed.timestamp < CATALOGS_TTL_MS && parsed.data) {
+                return parsed.data;
+            }
+        }
+    } catch (e) {
+        console.warn("[GD_GAME_CACHE] Error al leer gd_catalogs_v1:", e);
+    }
+
+    // Si expiró o no está en caché, intentar RPC compacta
+    try {
+        const { data: rpcData, error } = await supabase.rpc('get_game_catalogs_compact');
+        if (!error && rpcData) {
+            try {
+                localStorage.setItem(
+                    CATALOGS_CACHE_KEY,
+                    JSON.stringify({ timestamp: Date.now(), data: rpcData })
+                );
+            } catch {}
+            return rpcData;
+        }
+    } catch (err) {
+        console.warn("[GD_GAME_CACHE] RPC get_game_catalogs_compact no disponible, usando fallback:", err);
+    }
+
+    // Fallback: descargar seed_ships y seed_tools en paralelo
+    try {
+        const [{ data: ships }, { data: tools }] = await Promise.all([
+            supabase.from('seed_ships').select('*'),
+            supabase.from('seed_tools').select('*')
+        ]);
+        const fallbackData: GameCatalogs = {
+            ships: ships || [],
+            tools: tools || []
+        };
+        try {
+            localStorage.setItem(
+                CATALOGS_CACHE_KEY,
+                JSON.stringify({ timestamp: Date.now(), data: fallbackData })
+            );
+        } catch {}
+        return fallbackData;
+    } catch (err) {
+        console.error("[GD_GAME_CACHE] Error en fallback de catálogos:", err);
+        return {};
     }
 };
 

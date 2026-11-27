@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { X, ShieldAlert, Sparkles, Check } from 'lucide-react';
+import { X, ShieldAlert, Sparkles, Check, Lock } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { GalaxyFrame } from './CanView';
+import { miningService } from '../services/miningService';
 
 export interface CanAssetItem {
   id: string;
@@ -37,6 +38,15 @@ export const CanAssetsModal: React.FC<CanAssetsModalProps> = ({
 }) => {
   const { t } = useTranslation();
   const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [hasMiningLock, setHasMiningLock] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (isOpen && category === 'Tecnologias') {
+      miningService.hasActiveMiningExpeditions().then(setHasMiningLock);
+    } else {
+      setHasMiningLock(false);
+    }
+  }, [isOpen, category]);
 
   if (!isOpen || !category) return null;
 
@@ -47,6 +57,18 @@ export const CanAssetsModal: React.FC<CanAssetsModalProps> = ({
   };
 
   const handleToggleEquip = async (asset: CanAssetItem) => {
+    // 🛡️ Regla de Seguridad y Anti-Exploit: Bloqueo de tecnologías durante minería orbital
+    if (asset.type === 'Tecnologias') {
+      const isLocked = await miningService.hasActiveMiningExpeditions();
+      if (isLocked) {
+        setHasMiningLock(true);
+        if (triggerNotification) {
+          triggerNotification('🔒 PROTOCOLO DE MINERÍA ACTIVO: Las tecnologías están bloqueadas mientras haya expediciones mineras en curso.');
+        }
+        return;
+      }
+    }
+
     setLoadingId(asset.id);
     const nextState = !asset.is_equipped;
     const tablesToUpdate = targetTableMap[asset.type] || [];
@@ -118,6 +140,16 @@ export const CanAssetsModal: React.FC<CanAssetsModalProps> = ({
           </button>
         </div>
 
+        {/* BANNER DE BLOQUEO POR MINERÍA */}
+        {hasMiningLock && category === 'Tecnologias' && (
+          <div className="bg-amber-950/60 border-b border-amber-500/50 p-2 sm:p-2.5 flex items-center gap-2 text-amber-300 text-[8px] sm:text-[8.5px] font-mono shrink-0">
+            <Lock className="w-4 h-4 text-amber-400 shrink-0 animate-pulse" />
+            <span>
+              🔒 PROTOCOLO DE MINERÍA ACTIVO: Las tecnologías están bloqueadas mientras haya flotas mineras en curso (auditoría trigger SQL).
+            </span>
+          </div>
+        )}
+
         {/* LISTADO DE ACTIVOS */}
         <div className="p-2 sm:p-4 flex-1 min-h-0 overflow-x-hidden overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 custom-scrollbar">
           {filteredAssets.length === 0 ? (
@@ -161,14 +193,17 @@ export const CanAssetsModal: React.FC<CanAssetsModalProps> = ({
 
                   <button
                     onClick={() => handleToggleEquip(asset)}
-                    disabled={isLoading}
-                    className={`px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg text-[8px] sm:text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer border shrink-0 ${
-                      asset.is_equipped
+                    disabled={isLoading || (hasMiningLock && asset.type === 'Tecnologias')}
+                    className={`px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg text-[8px] sm:text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer border shrink-0 flex items-center gap-1 ${
+                      hasMiningLock && asset.type === 'Tecnologias'
+                        ? 'bg-black/60 text-zinc-600 border-zinc-800 opacity-50 cursor-not-allowed'
+                        : asset.is_equipped
                         ? 'bg-red-950/80 text-red-300 border-red-800 hover:bg-red-900'
                         : 'bg-emerald-950/80 text-emerald-300 border-emerald-800 hover:bg-emerald-900'
                     }`}
                   >
-                    {isLoading ? '...' : asset.is_equipped ? t('can.assets_modal.unequip') : t('can.assets_modal.equip')}
+                    {hasMiningLock && asset.type === 'Tecnologias' && <Lock className="w-2.5 h-2.5 text-zinc-600" />}
+                    <span>{isLoading ? '...' : asset.is_equipped ? t('can.assets_modal.unequip') : t('can.assets_modal.equip')}</span>
                   </button>
                 </div>
               );

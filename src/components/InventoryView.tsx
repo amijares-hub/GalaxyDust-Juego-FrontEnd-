@@ -22,6 +22,9 @@ import {
 } from "../hooks/useInventory";
 import { useAudioEngine } from "../hooks/useAudioEngine";
 import { stackAssets, StackedAsset } from "../utils/assetStacker";
+import { useTutorialStore } from "../store/useTutorialStore";
+import { CachedImage } from "./CachedImage";
+import { normalizeStorageUrl } from "../lib/assetCache";
 
 export type { InventoryItem } from "../hooks/useInventory";
 
@@ -184,7 +187,11 @@ interface AssetCardProps {
   asset: {
     id: string;
     name: string;
-    image: string;
+    image?: string;
+    image_url?: string;
+    avatar_url?: string;
+    icon_url?: string;
+    img_url?: string;
     rarity?: 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY' | 'EXCLUSIVE';
     quantity: number;
     category?: string;
@@ -200,6 +207,20 @@ interface AssetCardProps {
 
 export const AssetCard: React.FC<AssetCardProps> = ({ asset, isSelected, onClick }) => {
   const rarity = (asset.rarity?.toUpperCase() || 'COMMON') as 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY' | 'EXCLUSIVE';
+
+  const rawImage =
+    (asset as any).image_url ||
+    asset.image ||
+    (asset as any).avatar_url ||
+    (asset as any).icon_url ||
+    (asset as any).img_url ||
+    '';
+  const imageSrc = normalizeStorageUrl(rawImage) || FALLBACK_HOLOGRAM_SVG;
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [imageSrc]);
 
   const rarityStyles: Record<string, string> = {
     COMMON: 'border-slate-600/50 text-slate-300 shadow-slate-950/40',
@@ -247,15 +268,19 @@ export const AssetCard: React.FC<AssetCardProps> = ({ asset, isSelected, onClick
       <div className="flex-1 min-h-0 w-full p-1 flex items-center justify-center relative overflow-hidden bg-black/40">
         <div className="absolute inset-0 bg-radial from-cyan-500/10 via-transparent to-transparent opacity-30 group-hover:opacity-100 transition-opacity pointer-events-none" />
 
-        <img
-          src={asset.image || FALLBACK_HOLOGRAM_SVG}
+        <CachedImage
+          src={imgError ? FALLBACK_HOLOGRAM_SVG : imageSrc}
+          fallbackSrc={FALLBACK_HOLOGRAM_SVG}
           alt={asset.name}
           className={`max-h-full max-w-full object-contain filter drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] group-hover:scale-105 transition-all duration-200 ${
             asset.unlocked === false ? "grayscale opacity-50 brightness-50" : ""
           }`}
           loading="lazy"
           decoding="async"
-          onError={handleSmartImgError}
+          onError={(e) => {
+            setImgError(true);
+            handleSmartImgError(e);
+          }}
         />
 
         {asset.isInFlight && (
@@ -471,10 +496,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             return (
               <button
                 key={key}
+                data-tutorial-id={key === 'Tools' ? 'gd-tut-inv-tools' : undefined}
                 onClick={() => {
                   if (!locked) {
                     setActiveSidebarCategory(key);
                     playSfx("laser_success");
+                    // GD Tutorial Fase 1: avanzar al pulsar TOOLS
+                    if (key === 'Tools') {
+                      const tut = useTutorialStore.getState();
+                      if (tut.isActive && tut.currentStep === 1 && !tut.isAdvancing) {
+                        tut.completeCurrentStep(1);
+                      }
+                    }
                   } else {
                     triggerNotification(`🔒 ${label}: PRÓXIMAMENTE`);
                   }
@@ -598,31 +631,42 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   )}
                 </div>
               ) : (
-                paginatedCharacters.map((stack) => {
+                paginatedCharacters.map((stack, sIdx) => {
                   const char = stack.representative;
                   const uniqueKey = stack.stackKey;
                   const isSelected = selectedChar?.id === char.id;
                   const power = (char as any).power || char.power_score || (char as any).combat_power || (char as any).galactic_power || undefined;
                   const charWithTotal = { ...char, quantity: stack.totalQuantity };
                   return (
-                    <AssetCard
+                    <div
                       key={uniqueKey}
-                      isSelected={isSelected}
-                      onClick={() => { playSfx(char.sound); setSelectedChar(charWithTotal); }}
-                      asset={{
-                        id: char.id,
-                        name: char.name,
-                        image: resolveImageUrl(char.avatar_url || (char as any).image_url),
-                        rarity: (char.rarity?.toUpperCase() || 'COMMON') as any,
-                        quantity: stack.totalQuantity,
-                        category: getItemCategory(char),
-                        power,
-                        isInFlight: char.is_in_flight,
-                        unlocked: char.unlocked,
-                        level: char.level,
-                        favorite: char.favorite,
-                      }}
-                    />
+                      data-tutorial-id={sIdx === 0 ? "gd-tut-inv-first-card" : undefined}
+                      className="h-full"
+                    >
+                      <AssetCard
+                        isSelected={isSelected}
+                        onClick={() => { playSfx(char.sound); setSelectedChar(charWithTotal); }}
+                        asset={{
+                          id: char.id,
+                          name: char.name,
+                          image: normalizeStorageUrl(
+                            (char as any).image_url ||
+                            (char as any).image ||
+                            (char as any).icon_url ||
+                            (char as any).img_url ||
+                            char.avatar_url
+                          ) || resolveImageUrl(char.avatar_url || (char as any).image_url),
+                          rarity: (char.rarity?.toUpperCase() || 'COMMON') as any,
+                          quantity: stack.totalQuantity,
+                          category: getItemCategory(char),
+                          power,
+                          isInFlight: char.is_in_flight,
+                          unlocked: char.unlocked,
+                          level: char.level,
+                          favorite: char.favorite,
+                        }}
+                      />
+                    </div>
                   );
                 })
               )}
@@ -725,8 +769,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       <div className="grid grid-cols-1 md:grid-cols-12 gap-3 relative z-10 text-white">
                         <div className="md:col-span-4 flex flex-col items-center gap-2 bg-black/50 border border-cyan-500/30 p-2.5 rounded-xl h-fit">
                           <div className="relative w-full aspect-square rounded-lg border border-cyan-400/80 overflow-hidden bg-gradient-to-b from-cyan-950/40 via-black to-black p-2 flex items-center justify-center">
-                            <img 
-                              src={resolveImageUrl(selectedChar.avatar_url || (selectedChar as any).image_url)} 
+                            <CachedImage 
+                              src={normalizeStorageUrl(
+                                (selectedChar as any).image_url ||
+                                (selectedChar as any).image ||
+                                (selectedChar as any).icon_url ||
+                                (selectedChar as any).img_url ||
+                                selectedChar.avatar_url
+                              ) || resolveImageUrl(selectedChar.avatar_url || (selectedChar as any).image_url)} 
+                              fallbackSrc={FALLBACK_HOLOGRAM_SVG}
                               alt={ship.name} 
                               className="max-h-full max-w-full object-contain filter drop-shadow-[0_4px_12px_rgba(6,182,212,0.4)]"
                               loading="lazy"
@@ -846,8 +897,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-3 relative z-10">
                     <div className="md:col-span-4 flex flex-col items-center gap-2 bg-black/40 border border-cyan-950 p-3 rounded-xl text-center h-fit">
                       <div className="relative w-24 h-24 rounded-xl border border-cyan-400 overflow-hidden shadow-[0_0_15px_rgba(34,211,238,0.25)]">
-                        <img 
-                          src={resolveImageUrl(selectedChar.avatar_url || (selectedChar as any).image_url)} 
+                        <CachedImage 
+                          src={normalizeStorageUrl(
+                            (selectedChar as any).image_url ||
+                            (selectedChar as any).image ||
+                            (selectedChar as any).icon_url ||
+                            (selectedChar as any).img_url ||
+                            selectedChar.avatar_url
+                          ) || resolveImageUrl(selectedChar.avatar_url || (selectedChar as any).image_url)} 
+                          fallbackSrc={FALLBACK_HOLOGRAM_SVG}
                           alt={selectedChar.name} 
                           className="w-full h-full object-cover" 
                           loading="lazy"

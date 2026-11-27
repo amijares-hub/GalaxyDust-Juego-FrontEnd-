@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Eye, Settings, X, Bell, Lock } from 'lucide-react';
+import { Eye, Settings, X, Bell, Lock, Gift } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { supabase } from '../lib/supabase';
 import { ExpeditionsView } from '../components/ExpeditionsView';
@@ -13,11 +13,20 @@ import { ProfileView } from '../components/ProfileView';
 import { NotificationsView } from '../components/NotificationsView';
 import { MissionView } from '../components/MissionView';
 import { SettingsModal } from '../components/SettingsModal';
-import { TutorialOverlay } from '../components/tutorial/TutorialOverlay';
+import { GDTutorialOverlay } from '../components/GDTutorialOverlay';
+import { useTutorialStore } from '../store/useTutorialStore';
+import { useAudioEngine } from '../hooks/useAudioEngine';
 import { ChatSystem } from '../components/ChatSystem';
 import { Header } from '../components/Header';
 import { miningService } from '../services/miningService';
 import { useNotifications } from '../hooks/useNotifications';
+import { getCachedMediaUrl } from '../lib/assetCache';
+import { CachedImage } from '../components/CachedImage';
+import { MiningView } from '../components/MiningView';
+
+const USER_PROFILES_HUD_COLUMNS = 'id, user_id, power_score, gd_coin, quantum_credit, phantom_coin, halloween_coin, xmas_coin, valentine_coin, metal, crystal, deuterium, dark_matter, omniplate, orichaltron, lunar_fiber, infinite_core, primal_token, xenoplasm, organium, mana, wood, avatar_url, tutorial_step, tutorial_completed';
+
+const ACTIVE_EXPEDITIONS_HUD_COLUMNS = 'id, user_id, fleet_name, sector_name, status, departure_time, estimated_return_time, duration_hours, risk_factor, fleet_composition, rewards_claimed, progress_percentage';
 
 const GAME_ASSETS = {
   background: "https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Assets%20para%20la%20Pagina%20Web/Background%20(Ambientes%20)/22.jpg",
@@ -127,7 +136,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
   ], [t]);
 
   const [activeTab, setActiveTab] = useState<"home" | "marketplace" | "phantom" | "can" | "inventory" | "mission">("home");
-  const [activeWindow, setActiveWindow] = useState<"home" | "expeditions" | "alliance" | "profile" | "settings">("home");
+  const [activeWindow, setActiveWindow] = useState<"home" | "expeditions" | "mining" | "alliance" | "profile" | "settings">("home");
 
   const [showFlightsModal, setShowFlightsModal] = useState<boolean>(false);
   const [showNotificationsModal, setShowNotificationsModal] = useState<boolean>(false);
@@ -154,6 +163,17 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
     metal: 0, crystal: 0, deuterium: 0, dark_matter: 0, omniplate: 0, orichaltron: 0,
     lunar_fiber: 0, infinite_core: 0, primal_token: 0, xenoplasm: 0, organium: 0, mana: 0, wood: 0
   });
+
+  const lastFetchTimestampRef = useRef<number>(0);
+  const [cachedBgUrl, setCachedBgUrl] = useState<string>(GAME_ASSETS.background);
+
+  useEffect(() => {
+    let isMounted = true;
+    getCachedMediaUrl(GAME_ASSETS.background).then((url) => {
+      if (isMounted && url) setCachedBgUrl(url);
+    });
+    return () => { isMounted = false; };
+  }, []);
 
   const readyFlightsCount = useMemo(() => {
     const nowMs = Date.now();
@@ -306,19 +326,21 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
     let profileChannel: any;
     let logsChannel: any;
     let expeditionsChannel: any;
+    let handleProfileRefresh: (() => void) | null = null;
+    let handleVisibilityChange: (() => void) | null = null;
     let isMounted = true;
 
     const loadUserProfile = async (userId: string) => {
       let { data: profile } = await supabase
         .from('user_profiles')
-        .select('*')
+        .select(USER_PROFILES_HUD_COLUMNS)
         .eq('user_id', userId)
         .maybeSingle();
 
       if (!profile) {
         const { data: profileById } = await supabase
           .from('user_profiles')
-          .select('*')
+          .select(USER_PROFILES_HUD_COLUMNS)
           .eq('id', userId)
           .maybeSingle();
         profile = profileById;
@@ -354,13 +376,25 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
           mana: parseFloat(profile.mana || 0),
           wood: parseFloat(profile.wood || 0)
         });
+
+        // Sincronizar estado del GD Tutorial con user_profiles y estado de Supply Drop
+        const hasClaimedSupplyDrop = Boolean(
+          profile.tutorial_step > 0 ||
+          profile.tutorial_completed
+        );
+
+        useTutorialStore.getState().initTutorial(
+          profile.tutorial_step ?? 0,
+          profile.tutorial_completed ?? false,
+          hasClaimedSupplyDrop
+        );
       }
     };
 
     const loadActiveExpeditions = async (userId: string) => {
       const { data: expData } = await supabase
         .from('active_expeditions')
-        .select('*')
+        .select(ACTIVE_EXPEDITIONS_HUD_COLUMNS)
         .eq('user_id', userId)
         .neq('status', 'CLAIMED');
 
@@ -383,6 +417,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
 
       await loadUserProfile(authUser.id);
       await loadActiveExpeditions(authUser.id);
+      lastFetchTimestampRef.current = Date.now();
 
       const createSafeChannel = async (channelName: string, options: any, callback: () => void) => {
         const existing = supabase.getChannels().find(ch => ch.topic === channelName || ch.topic === `realtime:${channelName}`);
@@ -408,19 +443,41 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
         () => { if (isMounted) refreshNotificationsRef.current?.(); }
       );
 
-      const handleVisibilityChange = () => {
+      handleVisibilityChange = () => {
+        const now = Date.now();
         if (document.visibilityState === 'visible' && isMounted) {
-          loadUserProfile(authUser.id);
-          loadActiveExpeditions(authUser.id);
+          if (now - lastFetchTimestampRef.current > 60000) {
+            lastFetchTimestampRef.current = now;
+            loadUserProfile(authUser.id);
+            loadActiveExpeditions(authUser.id);
+          }
         }
       };
       document.addEventListener('visibilitychange', handleVisibilityChange);
+
+      handleProfileRefresh = () => {
+        if (isMounted) loadUserProfile(authUser.id);
+      };
+      window.addEventListener('gd_refresh_profile', handleProfileRefresh);
+      window.addEventListener('gd_tutorial_step_advanced', handleProfileRefresh);
+
+      // Auto-cerrar modal de vuelos cuando el tutorial avanza en Fase 3
+      const handleCloseFlightsModal = () => setShowFlightsModal(false);
+      window.addEventListener('gd_close_flights_modal', handleCloseFlightsModal);
     };
 
     initEngine();
 
     return () => {
       isMounted = false;
+      if (handleProfileRefresh) {
+        window.removeEventListener('gd_refresh_profile', handleProfileRefresh);
+        window.removeEventListener('gd_tutorial_step_advanced', handleProfileRefresh);
+      }
+      window.removeEventListener('gd_close_flights_modal', () => setShowFlightsModal(false));
+      if (handleVisibilityChange) {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       if (profileChannel) supabase.removeChannel(profileChannel);
       if (logsChannel) supabase.removeChannel(logsChannel);
       if (expeditionsChannel) supabase.removeChannel(expeditionsChannel);
@@ -430,7 +487,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
   return (
     <div 
       className="game-viewport-lock w-full h-full bg-black flex flex-col items-stretch overflow-hidden bg-cover bg-center bg-no-repeat bg-fixed font-sans select-none text-white relative"
-      style={{ backgroundImage: `url('${GAME_ASSETS.background}')` }}
+      style={{ backgroundImage: `url('${cachedBgUrl}')` }}
     >
       <div className="fixed inset-0 bg-black/55 backdrop-blur-[1px] z-0 pointer-events-none" />
 
@@ -534,6 +591,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
         style={{ right: 'max(6px, env(safe-area-inset-right))' }}
       >
         <button 
+          data-tutorial-id="gd-tut-open-flights"
           onClick={() => setShowFlightsModal(true)} 
           className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center bg-black/80 text-cyan-400 border border-cyan-500/40 rounded-lg cursor-pointer relative hover:border-cyan-400 transition-all shadow-[0_0_15px_rgba(6,182,212,0.3)]"
           title="Expeditions in Flight"
@@ -588,13 +646,53 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
                 transition={{ duration: 0.35, ease: 'easeOut' }}
                 className="w-full h-full max-h-full flex flex-col justify-between p-2 sm:p-3 overflow-hidden"
               >
+                {/* BANNER TÁCTICO: SUPPLY DROP #01 (FASE 0 DEL TUTORIAL) */}
+                {useTutorialStore.getState().isActive &&
+                  useTutorialStore.getState().currentStep === 0 &&
+                  !useTutorialStore.getState().supplyClaimed && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="mb-2 shrink-0 bg-gradient-to-r from-cyan-950/90 via-[#07131e]/95 to-cyan-950/90 border-2 border-cyan-400 p-2.5 rounded-xl flex items-center justify-between shadow-[0_0_25px_rgba(6,182,212,0.4)] backdrop-blur-md"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 rounded-lg bg-cyan-900/60 border border-cyan-400 text-cyan-300 animate-pulse">
+                        <Gift className="w-5 h-5 text-amber-300" />
+                      </div>
+                      <div className="text-left font-mono">
+                        <span className="text-[7.5px] font-black text-amber-400 tracking-widest uppercase block">
+                          [GD TUTORIAL] FASE 01 // PUENTE DE MANDO
+                        </span>
+                        <h4 className="text-xs font-black text-white uppercase tracking-wider">
+                          SUMINISTRO DE ARRANQUE DISPONIBLE
+                        </h4>
+                        <span className="text-[8px] text-zinc-300 uppercase">
+                          Reclama tu primera nave espacial (Light Hunter 360d) y combustible (1k Metal / 1k Cristal)
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      data-tutorial-id="gd-tut-supply-drop"
+                      onClick={async () => {
+                        useTutorialStore.getState().completeCurrentStep(0);
+                      }}
+                      className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 border border-amber-300 text-black font-mono font-black text-xs uppercase rounded-lg shadow-[0_0_15px_rgba(245,158,11,0.6)] cursor-pointer transition-all active:scale-95 flex items-center gap-1.5"
+                    >
+                      <span>RECLAMAR SUPPLY DROP #01</span>
+                    </button>
+                  </motion.div>
+                )}
+
                 <div className="flex-1 grid grid-cols-4 gap-2.5 max-h-[calc(100%-1.75rem)] items-stretch w-full">
                   {cards.map((card, idx) => {
                     const isLocked = card.id === 'alliance';
                     const sectorLabels = ['SEC-01', 'SEC-02', 'SEC-03', 'SEC-04'];
+                    const tutorialCardAttr = card.id === 'phantom' ? 'gd-tut-nav-phantom' : undefined;
                     return (
                       <motion.div
                         key={card.id}
+                        data-tutorial-id={tutorialCardAttr}
                         initial={{ opacity: 0, y: 20 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: idx * 0.07, duration: 0.4, ease: 'easeOut' }}
@@ -609,7 +707,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
                           innerPadding="p-0"
                         >
                           <div className="absolute inset-0 z-0 overflow-hidden rounded-[inherit]">
-                            <img
+                            <CachedImage
                               src={card.imageSrc}
                               alt={card.title}
                               className="w-full h-full object-cover brightness-50 group-hover:scale-110 group-hover:brightness-70 transition-all duration-700"
@@ -682,6 +780,8 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
               </motion.div>
             ) : activeWindow === "expeditions" ? (
               <ExpeditionsView initialView="selection" triggerNotification={handleTriggerNotification} />
+            ) : activeWindow === "mining" ? (
+              <MiningView onBack={() => { setActiveTab("home"); setActiveWindow("home"); }} triggerNotification={handleTriggerNotification} />
             ) : activeWindow === "alliance" ? (
               <AllianceView playerGems={resources.crystal} setPlayerGems={(v) => setResources(p => ({ ...p, crystal: typeof v === 'function' ? v(p.crystal) : v }))} playerPower={power} setPlayerPower={setPower} onBack={() => { setActiveTab("home"); setActiveWindow("home"); }} triggerNotification={handleTriggerNotification} />
             ) : (
@@ -760,10 +860,8 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
         }}
       />
 
-      <TutorialOverlay
-        isOpen={showTutorial}
-        onClose={() => setShowTutorial(false)}
-      />
+      {/* OVERLAY INTERACTIVO GD TUTORIAL CON SPOTLIGHT */}
+      <GDTutorialOverlay />
 
       <ChatSystem userAllianceName={user.allianceName} triggerNotification={handleTriggerNotification} />
     </div>

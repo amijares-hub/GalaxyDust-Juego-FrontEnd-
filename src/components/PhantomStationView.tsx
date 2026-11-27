@@ -292,13 +292,14 @@ export const PhantomStationView: React.FC<PhantomStationViewProps> = ({
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5 w-full flex-1 min-h-0 overflow-y-auto custom-scrollbar p-1">
-              {blueprints.map((bp) => {
+              {blueprints.map((bp, bpIdx) => {
                 const isGD = String(bp.currencyType || '').includes('GD');
                 const rarityUpper = String(bp.rarity || 'COMMON').toUpperCase();
 
                 return (
                   <div
                     key={bp.id}
+                    data-tutorial-id={bpIdx === 0 ? "gd-tut-phantom-offer" : undefined}
                     className="hud-panel hud-corners hud-chamfer-sm p-2 rounded-lg shadow-xl flex flex-col justify-between gap-1.5 transition-all relative group"
                   >
                     <div className="flex justify-between items-center border-b border-cyan-950 pb-1">
