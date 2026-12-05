@@ -443,7 +443,8 @@ export const MiningView: React.FC<MiningViewProps> = ({
       });
     }
 
-    // 🛡️ Regla 1: Anti-exploit incondicional blindado con upperSafe
+    // 🛡️ Regla 1: Anti-exploit incondicional blindado con upperSafe + 1 sola estrella NPC en tutorial
+    let tutorialStarSeen = false;
     const filteredResult = result.filter(s => {
       const codeUpper = upperSafe(s.sectorCode);
       const clusterUpper = upperSafe(s.cluster);
@@ -460,6 +461,11 @@ export const MiningView: React.FC<MiningViewProps> = ({
 
       if (!isTutActive) {
         return !isTutSector;
+      }
+
+      if (isTutSector) {
+        if (tutorialStarSeen) return false;
+        tutorialStarSeen = true;
       }
       return true;
     });

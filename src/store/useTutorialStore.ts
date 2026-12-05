@@ -3,6 +3,8 @@ import { supabase } from '../lib/supabase';
 
 const TUTORIAL_DISMISSED_KEY = 'gd_tut_paused_session';
 const TUTORIAL_SUPPLY_CLAIMED_KEY = 'gd_tut_supply_drop_claimed';
+const TUTORIAL_EXP_REWARD_CLAIMED_KEY = 'gd_tut_exp_reward_claimed';
+const FINAL_TUTORIAL_STEP = 7;
 
 let toastTimer: any = null;
 
@@ -15,7 +17,7 @@ export interface TutorialReward {
 }
 
 export interface TutorialState {
-  currentStep: number; // 0 a 5
+  currentStep: number; // 0 a 7
   isCompleted: boolean;
   isActive: boolean;
   isReplay: boolean;
@@ -32,6 +34,8 @@ export interface TutorialState {
   tutorialStarCode: string | null;
   isProvisioningStar: boolean;
   isMiningCompleted: boolean;
+  isDominationTutCompleted: boolean;
+  tutorialExpeditionRewardClaimed: boolean;
   phantomChecked: boolean;
 
   initTutorial: (step?: number, completed?: boolean, supplyAlreadyClaimed?: boolean) => void;
@@ -41,6 +45,13 @@ export interface TutorialState {
   setExpedFleetCounts: (ships: number, tools: number) => void;
   setPhantomChecked: (checked: boolean) => void;
   setIsMiningCompleted: (completed: boolean) => void;
+  setIsDominationTutCompleted: (completed: boolean) => void;
+  claimTutorialExpeditionRewardOnce: () => Promise<{
+    granted: boolean;
+    message: string;
+    metal: number;
+    crystal: number;
+  }>;
   provisionTutorialStar: () => Promise<string | null>;
   cleanupTutorialStar: () => Promise<void>;
   completeCurrentStep: (expectedStep: number) => Promise<boolean>;
@@ -66,6 +77,8 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
   tutorialStarCode: null,
   isProvisioningStar: false,
   isMiningCompleted: false,
+  isDominationTutCompleted: false,
+  tutorialExpeditionRewardClaimed: false,
   phantomChecked: false,
 
   setExpedFleetCounts: (ships: number, tools: number) => {
@@ -78,6 +91,95 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
 
   setIsMiningCompleted: (completed: boolean) => {
     set({ isMiningCompleted: completed });
+  },
+
+  setIsDominationTutCompleted: (completed: boolean) => {
+    set({ isDominationTutCompleted: completed });
+  },
+
+  claimTutorialExpeditionRewardOnce: async () => {
+    const { isReplay, tutorialExpeditionRewardClaimed } = get();
+    let userIdKey = TUTORIAL_EXP_REWARD_CLAIMED_KEY;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user?.id) {
+        userIdKey = `${TUTORIAL_EXP_REWARD_CLAIMED_KEY}_${session.user.id}`;
+      }
+    } catch {}
+
+    let alreadyClaimedLocal = tutorialExpeditionRewardClaimed;
+    if (!alreadyClaimedLocal) {
+      try {
+        alreadyClaimedLocal = localStorage.getItem(userIdKey) === 'true';
+      } catch {}
+    }
+
+    if (alreadyClaimedLocal) {
+      set({ tutorialExpeditionRewardClaimed: true });
+      const msg = 'ENTRENAMIENTO COMPLETADO // RECOMPENSA ÚNICA YA RECLAMADA EN ESTA CUENTA (+0 EXTRA)';
+      get().setLastRewardToast(msg);
+      return { granted: false, message: msg, metal: 0, crystal: 0 };
+    }
+
+    try {
+      // Fuente de verdad autoritativa en servidor (1 sola vez por cuenta incluso entre dispositivos/sesiones)
+      const { data, error } = await supabase.rpc('claim_tutorial_expedition_reward_secure');
+
+      if (error) {
+        console.warn('[GD_TUTORIAL] Advertencia claim_tutorial_expedition_reward_secure:', error.message);
+        const msg = isReplay
+          ? 'SIMULACIÓN PVP COMPLETADA // +0 RECURSOS EXTRA EN REPETICIÓN'
+          : 'SIMULACIÓN PVP COMPLETADA // ENTRENAMIENTO REGISTRADO';
+        get().setLastRewardToast(msg);
+        return { granted: false, message: msg, metal: 0, crystal: 0 };
+      }
+
+      let parsed: any = data;
+      if (typeof data === 'string') {
+        try {
+          parsed = JSON.parse(data);
+        } catch {
+          parsed = { raw: data };
+        }
+      }
+
+      const alreadyClaimedServer =
+        parsed?.already_claimed === true ||
+        parsed?.reward_granted === false ||
+        parsed?.granted === false ||
+        parsed?.success === false;
+
+      try {
+        localStorage.setItem(userIdKey, 'true');
+      } catch {}
+      set({ tutorialExpeditionRewardClaimed: true });
+
+      if (alreadyClaimedServer) {
+        const msg = 'ENTRENAMIENTO COMPLETADO // RECOMPENSA YA RECLAMADA EN ESTA CUENTA (+0 EXTRA)';
+        get().setLastRewardToast(msg);
+        return { granted: false, message: msg, metal: 0, crystal: 0 };
+      }
+
+      const metal = Number(parsed?.metal ?? parsed?.reward_metal ?? 0);
+      const crystal = Number(parsed?.crystal ?? parsed?.reward_crystal ?? 0);
+      const msg =
+        parsed?.message ||
+        (metal > 0 || crystal > 0
+          ? `RECOMPENSA ÚNICA DE ENTRENAMIENTO: +${metal.toLocaleString()} METAL / +${crystal.toLocaleString()} CRISTAL`
+          : 'RECOMPENSA ÚNICA DE ENTRENAMIENTO ACREDITADA EN TU CUENTA');
+
+      get().setLastRewardToast(msg);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
+        window.dispatchEvent(new CustomEvent('gd_refresh_inventory'));
+      }
+      return { granted: true, message: msg, metal, crystal };
+    } catch (err) {
+      console.warn('[GD_TUTORIAL] Error en claimTutorialExpeditionRewardOnce:', err);
+      const msg = 'SIMULACIÓN PVP COMPLETADA // +0 EXTRA';
+      get().setLastRewardToast(msg);
+      return { granted: false, message: msg, metal: 0, crystal: 0 };
+    }
   },
 
   provisionTutorialStar: async () => {
@@ -205,7 +307,7 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
       isPausedLocally = sessionStorage.getItem(TUTORIAL_DISMISSED_KEY) === 'true';
     } catch {}
 
-    const willBeActive = !isComp && safeStep <= 5 && !isPausedLocally;
+    const willBeActive = !isComp && safeStep <= FINAL_TUTORIAL_STEP && !isPausedLocally;
     set({
       currentStep: safeStep,
       isCompleted: isComp,
@@ -234,27 +336,29 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
     }
 
     try {
-      // 1. Llamar a la RPC oficial de Supabase
-      const { data, error } = await supabase.rpc('advance_gd_tutorial_step', {
-        p_expected_step: expectedStep,
-        p_is_replay: isReplay,
-      });
-
-      if (error) {
-        console.warn('[GD_TUTORIAL] Advertencia RPC:', error.message);
+      // 1. Llamar a la RPC oficial de Supabase (solo si el paso está soportado en servidor o en curso)
+      let data: any = null;
+      if (expectedStep <= 5) {
+        const { data: rpcData, error } = await supabase.rpc('advance_gd_tutorial_step', {
+          p_expected_step: expectedStep,
+          p_is_replay: isReplay,
+        });
+        if (error) {
+          console.warn('[GD_TUTORIAL] Advertencia RPC:', error.message);
+        }
+        data = rpcData;
       }
 
-      const nextStep = (data && typeof data.next_step === 'number')
+      const rawNextStep = (data && typeof data.next_step === 'number')
         ? data.next_step
         : expectedStep + 1;
-
-      const isCompleted = (data && typeof data.completed === 'boolean')
-        ? data.completed
-        : nextStep >= 6;
+      // Garantizar progresión por los pasos 6 (Minería NPC) y 7 (Dominación & PvP NPC)
+      const nextStep = Math.max(expectedStep + 1, rawNextStep);
+      const isFinalDone = expectedStep >= FINAL_TUTORIAL_STEP || nextStep > FINAL_TUTORIAL_STEP;
 
       // Resumen del botín entregado
       let rewardText: string | null = null;
-      if (data?.reward) {
+      if (data?.reward && expectedStep < 5) {
         rewardText = typeof data.reward === 'string'
           ? data.reward
           : data.reward.description || JSON.stringify(data.reward);
@@ -277,6 +381,12 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
             rewardText = '+1x Light Hunter (360d) [Escuadrón x3 Completado]';
             break;
           case 5:
+            rewardText = 'PHANTOM STATION VERIFICADA // FASE DE MINERÍA NPC';
+            break;
+          case 6:
+            rewardText = 'MINERÍA ORBITAL COMPLETADA // FASE DE DOMINACIÓN & PVP NPC';
+            break;
+          case 7:
             rewardText = 'CALIBRACIÓN COMPLETADA // COMANDANTE OPERATIVO';
             break;
         }
@@ -290,13 +400,16 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
       // Activar auto-fadeout del toast
       get().setLastRewardToast(rewardText);
 
-      // Si es el cierre de la Fase 5, mostramos modal de graduación y cerramos
-      if (expectedStep === 5 || nextStep >= 6) {
+      // Si es el cierre de la Fase Final (Paso 7), mostramos modal de graduación y limpiamos estrella NPC
+      if (isFinalDone) {
         set({
-          currentStep: 6,
+          currentStep: FINAL_TUTORIAL_STEP + 1,
           isCompleted: true,
           isActive: false,
           isReplay: false,
+          isMiningCompleted: false,
+          isDominationTutCompleted: false,
+          phantomChecked: false,
           showGraduationModal: true,
           isLoading: false,
           isAdvancing: false,
@@ -305,8 +418,8 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
       } else {
         set({
           currentStep: nextStep,
-          isCompleted: isCompleted,
-          isActive: !isCompleted,
+          isCompleted: false,
+          isActive: true,
           isLoading: false,
           isAdvancing: false,
         });
@@ -315,7 +428,7 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
       // Disparar eventos para refrescar balances, inventario y expediciones
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('gd_tutorial_step_advanced', {
-          detail: { step: nextStep, isCompleted, reward: rewardText }
+          detail: { step: nextStep, isCompleted: isFinalDone, reward: rewardText }
         }));
         window.dispatchEvent(new CustomEvent('gd_refresh_inventory'));
         window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
@@ -325,16 +438,18 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
     } catch (err: any) {
       console.error('[GD_TUTORIAL] Error al avanzar paso:', err);
       const nextStep = expectedStep + 1;
-      const isCompleted = nextStep >= 6;
+      const isFinalDone = expectedStep >= FINAL_TUTORIAL_STEP || nextStep > FINAL_TUTORIAL_STEP;
       set({
-        currentStep: nextStep,
-        isCompleted,
-        isActive: !isCompleted,
-        showGraduationModal: expectedStep === 5,
+        currentStep: isFinalDone ? FINAL_TUTORIAL_STEP + 1 : nextStep,
+        isCompleted: isFinalDone,
+        isActive: !isFinalDone,
+        isMiningCompleted: isFinalDone ? false : get().isMiningCompleted,
+        isDominationTutCompleted: isFinalDone ? false : get().isDominationTutCompleted,
+        showGraduationModal: isFinalDone,
         isLoading: false,
         isAdvancing: false,
       });
-      if (expectedStep === 5 || nextStep >= 6) {
+      if (isFinalDone) {
         get().cleanupTutorialStar();
       }
       return true;
@@ -358,6 +473,9 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
       isReplay: true,
       isAdvancing: false,
       recursosChecked: false,
+      phantomChecked: false,
+      isMiningCompleted: false,
+      isDominationTutCompleted: false,
       showGraduationModal: false,
       lastRewardToast: replayStartStep === 1
         ? 'MODO SIMULACIÓN INICIADO // FASE 02: ARSENAL'
@@ -373,7 +491,11 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
     } catch {}
 
     get().cleanupTutorialStar();
-    set({ isActive: false });
+    set({
+      isActive: false,
+      isMiningCompleted: false,
+      isDominationTutCompleted: false,
+    });
   },
 
   resumeTutorial: () => {

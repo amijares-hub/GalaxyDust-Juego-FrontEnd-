@@ -51,6 +51,9 @@ const isTabActive = (currentActive: string = '', tabId: string): boolean => {
   if (cleanTab === 'MISSION') {
     return ['MISSION', 'MISSIONS', 'MISION', 'MISIONES'].includes(cleanActive);
   }
+  if (cleanTab === 'RANKINGS') {
+    return ['RANKING', 'RANKINGS', 'CLASIFICACION'].includes(cleanActive);
+  }
   if (cleanTab === 'MAIN') {
     return ['MAIN', 'HOME', 'INICIO'].includes(cleanActive);
   }
@@ -129,6 +132,7 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'EXPEDITIONS', label: t('nav.expedition') },
     { id: 'INVENTORY', label: t('nav.inventory') },
     { id: 'MISSION', label: t('nav.mission'), locked: true },
+    { id: 'RANKINGS', label: 'RANKINGS' },
   ];
 
   return (

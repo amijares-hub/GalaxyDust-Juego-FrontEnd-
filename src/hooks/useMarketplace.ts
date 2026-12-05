@@ -92,6 +92,7 @@ export function useMarketplace() {
     price: number;
     isAuction: boolean;
     imageUrl: string;
+    auctionEndTime?: string | null;
   }) => {
     if (!userId) throw new Error("Usuario no autenticado.");
 

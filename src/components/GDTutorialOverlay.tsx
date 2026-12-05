@@ -21,7 +21,7 @@ interface ActiveStepState {
   instructions: string;
   rewardBadge: string;
   actionButtonLabel?: string | null;
-  actionButtonHandler?: 'CONFIRMAR_ARSENAL' | 'CONTINUAR_PHANTOM' | 'FINALIZAR_TUTORIAL' | 'SINC_CAN' | 'IR_A_MINERIA' | null;
+  actionButtonHandler?: 'CONFIRMAR_ARSENAL' | 'CONTINUAR_PHANTOM' | 'FINALIZAR_TUTORIAL' | 'SINC_CAN' | 'IR_A_MINERIA' | 'IR_A_DOMINACION' | null;
 }
 
 // ── INDICADOR DE ONDA DE VOZ ANIMADO (4 barras verticales Framer Motion) ──
@@ -53,6 +53,7 @@ function resolveActiveStep(
   currentLeftCategory: string,
   phantomChecked: boolean = false,
   isMiningCompleted: boolean = false,
+  isDominationTutCompleted: boolean = false,
 ): ActiveStepState {
   switch (currentStep) {
     case 0:
@@ -233,142 +234,226 @@ function resolveActiveStep(
     }
 
     case 5: {
-      // 1. Verificación previa de Phantom Station
-      const isInMining = !!document.querySelector('[data-tutorial-id="gd-tut-mining-sector-tutorial"]') ||
-                         !!document.querySelector('[data-tutorial-id="gd-tut-mining-launch"]') ||
-                         !!document.querySelector('[data-tutorial-id="gd-tut-mining-active-card"]');
-
-      if (!phantomChecked && !isInMining) {
-        if (document.querySelector('[data-tutorial-id="gd-tut-phantom-offer"]')) {
-          return {
-            targetId: null,
-            phaseBadge: 'FASE 06/06 // PHANTOM STATION',
-            title: 'MERCADO DE VANGUARDIA',
-            instructions: 'Revisa los planos y suministros tácticos de rotación. Cuando estés listo, continuaremos a la calibración de Minería Orbital.',
-            rewardBadge: 'Certificación de Comandante Galáctico',
-            actionButtonLabel: 'IR A MINERÍA ORBITAL >',
-            actionButtonHandler: 'IR_A_MINERIA',
-          };
-        }
-        if (document.querySelector('[data-tutorial-id="gd-tut-nav-phantom"]')) {
-          return {
-            targetId: 'gd-tut-nav-phantom',
-            phaseBadge: 'FASE 06/06 // PHANTOM STATION',
-            title: 'ACCESO A PHANTOM STATION',
-            instructions: 'Accede a ESTACIÓN PHANTOM para conocer el mercado de rotación del mercado negro galáctico.',
-            rewardBadge: 'Certificación de Comandante Galáctico',
-            actionButtonLabel: 'SALTAR A MINERÍA >',
-            actionButtonHandler: 'IR_A_MINERIA',
-          };
-        }
+      if (document.querySelector('[data-tutorial-id="gd-tut-phantom-offer"]')) {
+        return {
+          targetId: null,
+          phaseBadge: 'FASE 06/08 // PHANTOM STATION',
+          title: 'MERCADO DE VANGUARDIA',
+          instructions: 'Revisa los planos y suministros tácticos de rotación. Cuando estés listo, continuaremos a la calibración de Minería Orbital.',
+          rewardBadge: 'Siguiente: Minería Orbital NPC',
+          actionButtonLabel: 'IR A MINERÍA ORBITAL >',
+          actionButtonHandler: 'IR_A_MINERIA',
+        };
       }
+      if (document.querySelector('[data-tutorial-id="gd-tut-nav-phantom"]')) {
+        return {
+          targetId: 'gd-tut-nav-phantom',
+          phaseBadge: 'FASE 06/08 // PHANTOM STATION',
+          title: 'ACCESO A PHANTOM STATION',
+          instructions: 'Pulsa ESTACIÓN PHANTOM para conocer el mercado rotativo galáctico.',
+          rewardBadge: 'Siguiente: Minería Orbital NPC',
+        };
+      }
+      return {
+        targetId: 'gd-tut-nav-principal',
+        phaseBadge: 'FASE 06/08 // PHANTOM STATION',
+        title: 'CONTINUAR CALIBRACIÓN',
+        instructions: 'Pulsa IR A MINERÍA ORBITAL para iniciar la práctica de extracción en una estrella NPC temporal.',
+        rewardBadge: 'Siguiente: Minería Orbital NPC',
+        actionButtonLabel: 'IR A MINERÍA ORBITAL >',
+        actionButtonHandler: 'IR_A_MINERIA',
+      };
+    }
 
-      // 2. FASE DE MINERÍA ORBITAL: Si la expedición minera ya fue completada (claim o recall)
+    case 6: {
+      // FASE DE MINERÍA ORBITAL NPC (UNA SOLA ESTRELLA NPC TEMPORAL)
       if (isMiningCompleted) {
         return {
           targetId: null,
-          phaseBadge: 'FASE 06/06 // CERTIFICACIÓN FINAL',
+          phaseBadge: 'FASE 07/08 // MINERÍA ORBITAL',
           title: 'CALIBRACIÓN MINERA COMPLETADA',
-          instructions: '¡Excelente maniobra! Has dominado el ciclo completo de Minería Orbital. Todos tus sistemas están calibrados. Pulsa COMPLETAR CALIBRACIÓN para recibir tu graduación.',
-          rewardBadge: 'Certificación de Comandante Galáctico',
-          actionButtonLabel: 'COMPLETAR CALIBRACIÓN >',
-          actionButtonHandler: 'FINALIZAR_TUTORIAL',
+          instructions: '¡Excelente maniobra! Has completado el ciclo de Minería Orbital sobre la estrella NPC. Pulsa IR A DOMINACIÓN & PVP para la prueba final de combate.',
+          rewardBadge: 'Siguiente: Simulación Dominación & PvP NPC',
+          actionButtonLabel: 'IR A DOMINACIÓN & PVP >',
+          actionButtonHandler: 'IR_A_DOMINACION',
         };
       }
 
-      // 2.A: Si el botín de minería de prueba está listo para reclamar
       if (document.querySelector('[data-tutorial-id="gd-tut-mining-claim-btn"]')) {
         return {
           targetId: 'gd-tut-mining-claim-btn',
-          phaseBadge: 'FASE 06/06 // BOTÍN MINERO',
+          phaseBadge: 'FASE 07/08 // BOTÍN MINERO',
           title: 'RECLAMO DE BOTÍN DE PRUEBA',
-          instructions: 'Tu flota de minería ha retornado a la base. Pulsa RECLAMAR BOTÍN para asegurar los recursos extraídos.',
-          rewardBadge: 'Certificación de Comandante Galáctico',
-          actionButtonLabel: 'COMPLETAR CALIBRACIÓN >',
-          actionButtonHandler: 'FINALIZAR_TUTORIAL',
+          instructions: 'Flota de vuelta. Pulsa RECLAMAR BOTÍN para recoger los recursos extraídos.',
+          rewardBadge: 'Práctica de Minería NPC',
         };
       }
 
-      // 2.B: Si hay una expedición de tutorial activa en curso
       if (document.querySelector('[data-tutorial-id="gd-tut-mining-active-card"]')) {
         return {
           targetId: 'gd-tut-mining-active-card',
-          phaseBadge: 'FASE 06/06 // TELEMETRÍA EN VIVO',
+          phaseBadge: 'FASE 07/08 // TELEMETRÍA EN VIVO',
           title: 'CICLO DE MINERÍA EN VIVO',
-          instructions: 'Observa las fases en tiempo real: VIAJANDO ➔ MINANDO ➔ RETORNANDO. Puedes probar RETORNO (RECALL) o esperar a que finalice para reclamar.',
-          rewardBadge: 'Certificación de Comandante Galáctico',
-          actionButtonLabel: 'COMPLETAR CALIBRACIÓN >',
-          actionButtonHandler: 'FINALIZAR_TUTORIAL',
+          instructions: 'Observa las fases VIAJANDO ➔ MINANDO ➔ RETORNANDO o prueba RETORNO (RECALL).',
+          rewardBadge: 'Práctica de Minería NPC',
         };
       }
 
-      // 2.C: Si la flota está asignada y el botón de lanzamiento está listo
       const launchBtn = document.querySelector('[data-tutorial-id="gd-tut-mining-launch"]') as HTMLButtonElement | null;
       if (launchBtn && !launchBtn.disabled) {
         return {
           targetId: 'gd-tut-mining-launch',
-          phaseBadge: 'FASE 06/06 // MATRIZ DE MINERÍA',
+          phaseBadge: 'FASE 07/08 // MATRIZ DE MINERÍA',
           title: 'ORDEN DE EXTRACCIÓN',
-          instructions: 'Flota asignada. Pulsa DESPLEGAR FLOTA DE MINERÍA para iniciar la extracción en la estrella de prueba.',
-          rewardBadge: 'Certificación de Comandante Galáctico',
+          instructions: 'Flota asignada. Pulsa DESPLEGAR FLOTA DE MINERÍA para iniciar la extracción en la estrella NPC de prueba.',
+          rewardBadge: 'Práctica de Minería NPC',
         };
       }
 
-      // 2.D: Si la estrella de calibración ya está seleccionada y solicita asignar nave
       if (document.querySelector('[data-tutorial-id="gd-tut-mining-first-ship"]')) {
         return {
           targetId: 'gd-tut-mining-first-ship',
-          phaseBadge: 'FASE 06/06 // MATRIZ DE MINERÍA',
+          phaseBadge: 'FASE 07/08 // MATRIZ DE MINERÍA',
           title: 'ASIGNACIÓN DE NAVE DE PRUEBA',
-          instructions: 'Selecciona una nave espacial disponible para asignarla a la estrella de calibración.',
-          rewardBadge: 'Certificación de Comandante Galáctico',
+          instructions: 'Selecciona una nave espacial disponible para asignarla a la estrella NPC de calibración.',
+          rewardBadge: 'Práctica de Minería NPC',
         };
       }
 
-      // 2.E: Si está en MiningView pero aún no ha seleccionado la estrella de prueba
       if (document.querySelector('[data-tutorial-id="gd-tut-mining-sector-tutorial"]')) {
         return {
           targetId: 'gd-tut-mining-sector-tutorial',
-          phaseBadge: 'FASE 06/06 // MINERÍA ORBITAL',
-          title: 'SELECCIÓN DE ESTRELLA DE PRUEBA',
-          instructions: 'Selecciona la estrella temporal SIM-ALPHA [TUTORIAL] para fijar las coordenadas de extracción.',
-          rewardBadge: 'Certificación de Comandante Galáctico',
-          actionButtonLabel: 'COMPLETAR CALIBRACIÓN >',
-          actionButtonHandler: 'FINALIZAR_TUTORIAL',
+          phaseBadge: 'FASE 07/08 // MINERÍA ORBITAL',
+          title: 'SELECCIÓN DE ESTRELLA NPC',
+          instructions: 'Selecciona la estrella temporal SIM-ALPHA [TUTORIAL] en la lista izquierda.',
+          rewardBadge: 'Práctica de Minería NPC',
         };
       }
 
-      // 2.F: Si está en Expediciones pero aún en el modo de Exploración
       if (document.querySelector('[data-tutorial-id="gd-tut-switch-mining"]')) {
         return {
           targetId: 'gd-tut-switch-mining',
-          phaseBadge: 'FASE 06/06 // MINERÍA ORBITAL',
+          phaseBadge: 'FASE 07/08 // MINERÍA ORBITAL',
           title: 'SELECTOR DE MINERÍA ORBITAL',
-          instructions: 'Pulsa [ ⛏️ MINERÍA ORBITAL ] en la cabecera para cambiar al centro de extracción.',
-          rewardBadge: 'Certificación de Comandante Galáctico',
-          actionButtonLabel: 'COMPLETAR CALIBRACIÓN >',
-          actionButtonHandler: 'FINALIZAR_TUTORIAL',
+          instructions: 'Pulsa la tarjeta MINERÍA ORBITAL en la franja inferior para entrar al centro de extracción.',
+          rewardBadge: 'Práctica de Minería NPC',
         };
       }
 
-      // 2.G: Si está en otra pantalla, dirigir hacia Expediciones
       if (document.querySelector('[data-tutorial-id="gd-tut-nav-expedicion"]')) {
         return {
           targetId: 'gd-tut-nav-expedicion',
-          phaseBadge: 'FASE 06/06 // MINERÍA ORBITAL',
+          phaseBadge: 'FASE 07/08 // MINERÍA ORBITAL',
           title: 'CENTRO DE EXPEDICIONES',
-          instructions: 'Pulsa EXPEDICIÓN en el menú superior para acceder al selector de Minería Orbital.',
-          rewardBadge: 'Certificación de Comandante Galáctico',
-          actionButtonLabel: 'COMPLETAR CALIBRACIÓN >',
-          actionButtonHandler: 'FINALIZAR_TUTORIAL',
+          instructions: 'Pulsa EXPEDICIÓN en el menú superior para acceder a Minería Orbital.',
+          rewardBadge: 'Práctica de Minería NPC',
         };
       }
 
       return {
         targetId: 'gd-tut-nav-principal',
-        phaseBadge: 'FASE 06/06 // RETORNO AL PUENTE',
+        phaseBadge: 'FASE 07/08 // MINERÍA ORBITAL',
         title: 'REGRESO AL HUB CENTRAL',
-        instructions: 'Pulsa PRINCIPAL en el menú superior para regresar al Hub Central.',
+        instructions: 'Pulsa PRINCIPAL en el menú superior o continúa hacia Dominación & PvP.',
+        rewardBadge: 'Práctica de Minería NPC',
+        actionButtonLabel: 'IR A DOMINACIÓN & PVP >',
+        actionButtonHandler: 'IR_A_DOMINACION',
+      };
+    }
+
+    case 7: {
+      // FASE DE DOMINACIÓN & COMBATE PVP NPC SIMULADO
+      if (document.querySelector('[data-tutorial-id="gd-tut-domination-report-close"]')) {
+        return {
+          targetId: 'gd-tut-domination-report-close',
+          phaseBadge: 'FASE 08/08 // INFORME PVP NPC',
+          title: 'INFORME DE COMBATE TÁCTICO',
+          instructions: 'Revisa el resultado frente a CMD. VEX-9 [NPC] y pulsa CONFIRMAR Y CERRAR INFORME.',
+          rewardBadge: 'Certificación de Comandante Galáctico',
+        };
+      }
+
+      if (isDominationTutCompleted) {
+        return {
+          targetId: null,
+          phaseBadge: 'FASE 08/08 // CERTIFICACIÓN FINAL',
+          title: 'COMBATE PVP NPC COMPLETADO',
+          instructions: '¡Victoria táctica frente al Comandante NPC! Pulsa COMPLETAR CALIBRACIÓN para graduarte.',
+          rewardBadge: 'Certificación de Comandante Galáctico',
+          actionButtonLabel: 'COMPLETAR CALIBRACIÓN >',
+          actionButtonHandler: 'FINALIZAR_TUTORIAL',
+        };
+      }
+
+      const resolveBtn = document.querySelector('[data-tutorial-id="gd-tut-domination-resolve"]') as HTMLButtonElement | null;
+      if (resolveBtn) {
+        return {
+          targetId: 'gd-tut-domination-resolve',
+          phaseBadge: 'FASE 08/08 // COMBATE PVP NPC',
+          title: resolveBtn.disabled ? 'FLOTA EN TRÁNSITO AL OBJETIVO' : 'RESOLUCIÓN DE COMBATE PVP',
+          instructions: resolveBtn.disabled
+            ? 'Tu escuadrón se aproxima al sector NPC (5s). Espera a que aparezca LISTO PARA RESOLVER.'
+            : 'Flota en rango. Pulsa RESOLVER COMBATE para enfrentar al Comandante NPC.',
+          rewardBadge: 'Recompensa Única por Cuenta',
+        };
+      }
+
+      const domLaunchBtn = document.querySelector('[data-tutorial-id="gd-tut-domination-launch"]') as HTMLButtonElement | null;
+      if (domLaunchBtn && !domLaunchBtn.disabled) {
+        return {
+          targetId: 'gd-tut-domination-launch',
+          phaseBadge: 'FASE 08/08 // DESPLIEGUE PVP NPC',
+          title: 'LANZAR ATAQUE CONTRA NPC',
+          instructions: 'Flota lista. Pulsa LANZAR OPERACIÓN para iniciar el combate simulado contra CMD. VEX-9 [NPC].',
+          rewardBadge: 'Simulación Segura NPC',
+        };
+      }
+
+      if (document.querySelector('[data-tutorial-id="gd-tut-domination-first-ship"]')) {
+        return {
+          targetId: 'gd-tut-domination-first-ship',
+          phaseBadge: 'FASE 08/08 // DESPLIEGUE PVP NPC',
+          title: 'ASIGNACIÓN DE FLOTA PVP',
+          instructions: 'Selecciona una nave disponible (o la unidad de entrenamiento) para enfrentar a la flota NPC.',
+          rewardBadge: 'Simulación Segura NPC',
+        };
+      }
+
+      if (document.querySelector('[data-tutorial-id="gd-tut-domination-npc-star"]')) {
+        return {
+          targetId: 'gd-tut-domination-npc-star',
+          phaseBadge: 'FASE 08/08 // DOMINACIÓN & PVP NPC',
+          title: 'ESTRELLA NPC OBJETIVO',
+          instructions: 'Selecciona la estrella NPC (CMD. VEX-9 [NPC]) en la columna izquierda.',
+          rewardBadge: 'Simulación Segura NPC',
+        };
+      }
+
+      if (document.querySelector('[data-tutorial-id="gd-tut-switch-domination"]')) {
+        return {
+          targetId: 'gd-tut-switch-domination',
+          phaseBadge: 'FASE 08/08 // DOMINACIÓN & PVP NPC',
+          title: 'SELECTOR DE DOMINACIÓN & PVP',
+          instructions: 'Pulsa la tarjeta DOMINACIÓN & PVP en la franja inferior para entrar al simulador.',
+          rewardBadge: 'Simulación Segura NPC',
+        };
+      }
+
+      if (document.querySelector('[data-tutorial-id="gd-tut-nav-expedicion"]')) {
+        return {
+          targetId: 'gd-tut-nav-expedicion',
+          phaseBadge: 'FASE 08/08 // DOMINACIÓN & PVP NPC',
+          title: 'CENTRO DE EXPEDICIONES',
+          instructions: 'Pulsa EXPEDICIÓN en el menú superior para acceder a Dominación & PvP.',
+          rewardBadge: 'Simulación Segura NPC',
+        };
+      }
+
+      return {
+        targetId: 'gd-tut-nav-principal',
+        phaseBadge: 'FASE 08/08 // CERTIFICACIÓN FINAL',
+        title: 'FINALIZAR CALIBRACIÓN',
+        instructions: 'Pulsa COMPLETAR CALIBRACIÓN para finalizar el entrenamiento y recibir tu certificación.',
         rewardBadge: 'Certificación de Comandante Galáctico',
         actionButtonLabel: 'COMPLETAR CALIBRACIÓN >',
         actionButtonHandler: 'FINALIZAR_TUTORIAL',
@@ -457,6 +542,7 @@ export const GDTutorialOverlay: React.FC = () => {
     expedFleetToolCount,
     phantomChecked,
     isMiningCompleted,
+    isDominationTutCompleted,
   } = useTutorialStore();
   const { playSfx } = useAudioEngine();
 
@@ -480,8 +566,8 @@ export const GDTutorialOverlay: React.FC = () => {
 
   const [rect, setRect] = useState<SpotlightRect | null>(null);
   const [stepInfo, setStepInfo] = useState<ActiveStepState>(() => {
-    const { phantomChecked: pc, isMiningCompleted: mc } = useTutorialStore.getState();
-    return resolveActiveStep(currentStep, recursosChecked, expedFleetShipCount, expedFleetToolCount, currentLeftCat, pc, mc);
+    const { phantomChecked: pc, isMiningCompleted: mc, isDominationTutCompleted: dc } = useTutorialStore.getState();
+    return resolveActiveStep(currentStep, recursosChecked, expedFleetShipCount, expedFleetToolCount, currentLeftCat, pc, mc, dc);
   });
   const prevRectRef = useRef<SpotlightRect | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -497,9 +583,10 @@ export const GDTutorialOverlay: React.FC = () => {
       expedFleetToolCount: tc,
       recursosChecked: rc,
       phantomChecked: pc,
-      isMiningCompleted: mc
+      isMiningCompleted: mc,
+      isDominationTutCompleted: dc,
     } = useTutorialStore.getState();
-    const activeInfo = resolveActiveStep(currentStep, rc, sc, tc, resolvedCat, pc, mc);
+    const activeInfo = resolveActiveStep(currentStep, rc, sc, tc, resolvedCat, pc, mc, dc);
 
     setStepInfo((prev) => {
       if (
@@ -564,8 +651,8 @@ export const GDTutorialOverlay: React.FC = () => {
   }, [isActive, currentStep, startRaf, updateRect]);
 
   useEffect(() => {
-    if (isActive && (currentStep === 2 || currentStep === 5)) updateRect();
-  }, [isActive, currentStep, expedFleetShipCount, expedFleetToolCount, phantomChecked, isMiningCompleted, updateRect]);
+    if (isActive && (currentStep === 2 || currentStep >= 5)) updateRect();
+  }, [isActive, currentStep, expedFleetShipCount, expedFleetToolCount, phantomChecked, isMiningCompleted, isDominationTutCompleted, updateRect]);
 
   const handleActionClick = async () => {
     if (!stepInfo.actionButtonHandler) return;
@@ -576,16 +663,28 @@ export const GDTutorialOverlay: React.FC = () => {
       case 'CONTINUAR_PHANTOM':  await completeCurrentStep(4); break;
       case 'IR_A_MINERIA': {
         useTutorialStore.getState().setPhantomChecked(true);
-        const expedNav = document.querySelector('[data-tutorial-id="gd-tut-nav-expedicion"]') as HTMLElement | null;
-        if (expedNav) {
-          expedNav.click();
+        await completeCurrentStep(5);
+        const switchMining = document.querySelector('[data-tutorial-id="gd-tut-switch-mining"]') as HTMLElement | null;
+        if (switchMining) {
+          switchMining.click();
         } else {
-          const switchMining = document.querySelector('[data-tutorial-id="gd-tut-switch-mining"]') as HTMLElement | null;
-          if (switchMining) switchMining.click();
+          const expedNav = document.querySelector('[data-tutorial-id="gd-tut-nav-expedicion"]') as HTMLElement | null;
+          if (expedNav) expedNav.click();
         }
         break;
       }
-      case 'FINALIZAR_TUTORIAL': await completeCurrentStep(5); break;
+      case 'IR_A_DOMINACION': {
+        await completeCurrentStep(6);
+        const switchDom = document.querySelector('[data-tutorial-id="gd-tut-switch-domination"]') as HTMLElement | null;
+        if (switchDom) {
+          switchDom.click();
+        } else {
+          const expedNav = document.querySelector('[data-tutorial-id="gd-tut-nav-expedicion"]') as HTMLElement | null;
+          if (expedNav) expedNav.click();
+        }
+        break;
+      }
+      case 'FINALIZAR_TUTORIAL': await completeCurrentStep(7); break;
     }
   };
 
@@ -624,36 +723,27 @@ export const GDTutorialOverlay: React.FC = () => {
             )}
           </AnimatePresence>
 
-          {/* ── 2. CONTENEDOR PRINCIPAL DEL PANEL HUD (2 COLUMNAS INTEGRADA) ── */}
+          {/* ── 2. CONTENEDOR PRINCIPAL COMPACTO Y NO INVASIVO ── */}
           <div
-            className="fixed bottom-3 inset-x-3 sm:bottom-7 sm:right-7 sm:left-auto sm:w-[540px] lg:w-[600px] max-w-[calc(100vw-2rem)] z-[9999] pointer-events-auto"
+            className="fixed bottom-2.5 right-2.5 sm:bottom-4 sm:right-4 w-[calc(100vw-1.25rem)] max-w-[340px] sm:max-w-[390px] z-[9999] pointer-events-auto"
             style={{
               filter:
-                'drop-shadow(0 12px 32px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 22px rgba(0, 242, 255, 0.22))',
+                'drop-shadow(0 10px 24px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 16px rgba(0, 242, 255, 0.18))',
             }}
           >
             <AnimatePresence mode="wait">
               <motion.div
                 key={currentStep}
-                initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                initial={{ opacity: 0, y: 8, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                transition={{ duration: 0.22, ease: 'easeOut' }}
-                className="flex flex-row items-stretch bg-[#050b14]/95 backdrop-blur-xl border border-cyan-400/45 overflow-hidden"
-                style={{
-                  clipPath:
-                    'polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px)',
-                }}
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+                className="flex flex-row items-stretch bg-[#050b14]/95 backdrop-blur-xl border border-cyan-400/45 overflow-hidden rounded-xl"
               >
-                {/* ── COLUMNA IZQUIERDA — CÁMARA HOLOGRÁFICA (AVATAR DE CUERPO COMPLETO COMPACTO) ── */}
-                <div className="w-32 sm:w-40 md:w-44 shrink-0 relative flex items-end justify-center p-2 pb-6 overflow-hidden bg-gradient-to-b from-[#071c2c] via-[#04101a] to-[#02060b] border-r border-cyan-400/30">
-                  {/* Luz trasera radial cian */}
+                {/* ── COLUMNA IZQUIERDA — CÁMARA HOLOGRÁFICA COMPACTA ── */}
+                <div className="w-20 sm:w-24 shrink-0 relative flex items-end justify-center p-1.5 pb-4 overflow-hidden bg-gradient-to-b from-[#071c2c] via-[#04101a] to-[#02060b] border-r border-cyan-400/30">
                   <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_35%,rgba(0,242,255,0.22),transparent_70%)] pointer-events-none z-10" />
-
-                  {/* Scanlines horizontales sutiles */}
                   <div className="absolute inset-0 opacity-20 pointer-events-none z-10 bg-[repeating-linear-gradient(0deg,transparent,transparent_2px,rgba(0,242,255,0.35)_3px)]" />
-
-                  {/* Línea de escaneo holográfico vertical */}
                   <motion.div
                     animate={{ y: ['-100%', '220%'] }}
                     transition={{
@@ -662,26 +752,22 @@ export const GDTutorialOverlay: React.FC = () => {
                       ease: 'linear',
                       repeatDelay: 1.5,
                     }}
-                    className="absolute inset-x-0 h-8 bg-gradient-to-b from-transparent via-cyan-400/20 to-transparent pointer-events-none z-20"
+                    className="absolute inset-x-0 h-6 bg-gradient-to-b from-transparent via-cyan-400/20 to-transparent pointer-events-none z-20"
                   />
+                  <div className="absolute bottom-3.5 w-14 h-2 rounded-full bg-cyan-400/25 border border-cyan-300/60 blur-[1px] shadow-[0_0_12px_#00f2ff] z-10 pointer-events-none" />
 
-                  {/* Disco proyector holográfico debajo de los pies */}
-                  <div className="absolute bottom-5 w-24 h-3 rounded-full bg-cyan-400/25 border border-cyan-300/60 blur-[1px] shadow-[0_0_18px_#00f2ff] z-10 pointer-events-none" />
-
-                  {/* Contenedor animado del NPC (micro-pulso en cambio de paso + respiración orgánica) */}
                   <motion.div
                     key={stepInfo.title}
-                    initial={{ scale: 0.97, filter: 'brightness(1.4)' }}
+                    initial={{ scale: 0.97, filter: 'brightness(1.3)' }}
                     animate={{ scale: 1, filter: 'brightness(1)' }}
-                    transition={{ duration: 0.35, ease: 'easeOut' }}
+                    transition={{ duration: 0.3, ease: 'easeOut' }}
                     className="relative z-10 w-full h-full flex items-end justify-center"
                   >
                     <motion.div
                       animate={{
-                        y: [0, -4, 0],
-                        scaleY: [1, 1.018, 1],
-                        scaleX: [1, 0.994, 1],
-                        rotate: [-0.6, 0.6, -0.6],
+                        y: [0, -3, 0],
+                        scaleY: [1, 1.015, 1],
+                        rotate: [-0.5, 0.5, -0.5],
                       }}
                       transition={{
                         duration: 3.6,
@@ -693,7 +779,7 @@ export const GDTutorialOverlay: React.FC = () => {
                       <CachedImage
                         src={NPC_AVATAR_URL}
                         alt="Comandante Vex"
-                        className="relative z-10 w-full h-full max-h-[185px] sm:max-h-[210px] object-contain object-bottom select-none pointer-events-none drop-shadow-[0_0_16px_rgba(0,242,255,0.45)]"
+                        className="relative z-10 w-full h-full max-h-[105px] sm:max-h-[120px] object-contain object-bottom select-none pointer-events-none drop-shadow-[0_0_12px_rgba(0,242,255,0.4)]"
                         onError={(e) => {
                           (e.target as HTMLImageElement).style.opacity = '0';
                         }}
@@ -701,22 +787,20 @@ export const GDTutorialOverlay: React.FC = () => {
                     </motion.div>
                   </motion.div>
 
-                  {/* Etiqueta inferior COMMS // LIVE */}
                   <div className="absolute bottom-1 inset-x-0 flex justify-center z-30 pointer-events-none">
-                    <span className="text-[8.5px] font-mono font-bold tracking-[0.2em] text-cyan-300/90 uppercase bg-black/70 px-2 py-0.5 rounded-full border border-cyan-400/30 shadow-[0_0_8px_rgba(0,242,255,0.2)]">
-                      COMMS // LIVE
+                    <span className="text-[7px] font-mono font-bold tracking-[0.16em] text-cyan-300/90 uppercase bg-black/75 px-1.5 py-0.5 rounded-full border border-cyan-400/30">
+                      LIVE
                     </span>
                   </div>
                 </div>
 
-                {/* ── COLUMNA DERECHA — BRIEFING TÁCTICO Y PROGRESO LIMPIO ── */}
-                <div className="flex-1 min-w-0 p-3.5 sm:p-4 md:p-5 flex flex-col justify-between gap-3">
-                  {/* Fila superior (Header de transmisión) */}
-                  <div className="flex items-center justify-between gap-2 border-b border-cyan-400/20 pb-2">
-                    <div className="flex items-center gap-2 min-w-0">
+                {/* ── COLUMNA DERECHA — BRIEFING TÁCTICO COMPACTO ── */}
+                <div className="flex-1 min-w-0 p-2.5 sm:p-3 flex flex-col justify-between gap-1.5">
+                  <div className="flex items-center justify-between gap-1.5 border-b border-cyan-400/20 pb-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <VoiceWave />
-                      <span className="text-[10px] sm:text-[11px] font-mono font-bold tracking-widest text-cyan-400 uppercase truncate">
-                        COMANDANTE VEX // INSTRUCTOR{isReplay ? ' // SIMULACIÓN' : ''}
+                      <span className="text-[8.5px] sm:text-[9px] font-mono font-bold tracking-wider text-cyan-400 uppercase truncate">
+                        CMD. VEX{isReplay ? ' // SIM' : ''}
                       </span>
                     </div>
                     <button
@@ -724,74 +808,68 @@ export const GDTutorialOverlay: React.FC = () => {
                         playSfx(440);
                         dismissTutorial();
                       }}
-                      className="text-[10px] font-mono text-zinc-400 hover:text-cyan-300 transition-colors cursor-pointer shrink-0 tracking-wider"
+                      className="text-[8.5px] font-mono text-zinc-400 hover:text-cyan-300 transition-colors cursor-pointer shrink-0 tracking-wider"
                       title="Pausar Calibración"
                     >
                       [ PAUSAR ]
                     </button>
                   </div>
 
-                  {/* Bloque central (Subtítulo de fase + Título principal + Instrucción) */}
-                  <div className="flex-1 min-h-[64px] sm:min-h-[72px] flex flex-col justify-center">
+                  <div className="flex-1 min-h-[44px] flex flex-col justify-center">
                     <AnimatePresence mode="wait">
                       <motion.div
                         key={stepInfo.title + stepInfo.instructions}
-                        initial={{ opacity: 0, y: 6 }}
+                        initial={{ opacity: 0, y: 4 }}
                         animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -6 }}
-                        transition={{ duration: 0.2, ease: 'easeOut' }}
-                        className="space-y-1"
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.18, ease: 'easeOut' }}
+                        className="space-y-0.5"
                       >
-                        <p className="text-[10px] font-mono text-amber-400/90 tracking-wider uppercase">
+                        <p className="text-[8px] font-mono text-amber-400/90 tracking-wider uppercase truncate">
                           {stepInfo.phaseBadge}
                         </p>
-                        <h4 className="text-sm sm:text-base font-black text-white uppercase tracking-wide">
+                        <h4 className="text-[11px] sm:text-xs font-black text-white uppercase tracking-wide leading-tight">
                           {stepInfo.title}
                         </h4>
-                        <p className="text-xs sm:text-[13px] text-zinc-200 leading-relaxed font-sans mt-1">
+                        <p className="text-[10px] sm:text-[11px] text-zinc-200 leading-snug font-sans">
                           {stepInfo.instructions}
                         </p>
                       </motion.div>
                     </AnimatePresence>
                   </div>
 
-                  {/* Fila inferior (Botón contextual cuando corresponda + Barra limpia de 6 segmentos) */}
-                  <div className="space-y-2.5">
+                  <div className="space-y-1.5">
                     <AnimatePresence mode="wait">
                       {stepInfo.actionButtonLabel && (
                         <motion.button
                           key="action-btn"
-                          initial={{ opacity: 0, y: 4 }}
+                          initial={{ opacity: 0, y: 3 }}
                           animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -4 }}
+                          exit={{ opacity: 0, y: -3 }}
                           onClick={handleActionClick}
-                          className="w-full py-2 bg-gradient-to-r from-cyan-500 via-teal-400 to-cyan-500 hover:brightness-110 text-black font-black text-[11px] uppercase tracking-widest border border-[#00f2ff] shadow-[0_0_15px_rgba(0,242,255,0.55)] cursor-pointer transition-all active:scale-[0.98]"
-                          style={{
-                            clipPath:
-                              'polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px)',
-                          }}
+                          className="w-full py-1.5 px-2.5 bg-gradient-to-r from-cyan-500 via-teal-400 to-cyan-500 hover:brightness-110 text-black font-black text-[9.5px] uppercase tracking-wider rounded border border-[#00f2ff] shadow-[0_0_12px_rgba(0,242,255,0.45)] cursor-pointer transition-all active:scale-[0.98]"
                         >
                           {stepInfo.actionButtonLabel}
                         </motion.button>
                       )}
                     </AnimatePresence>
 
-                    {/* Barra de progreso inferior con 6 segmentos horizontales limpia */}
-                    <div className="flex items-center gap-1.5 pt-1 border-t border-cyan-400/10">
-                      {[0, 1, 2, 3, 4, 5].map((idx) => (
+                    {/* Barra de progreso inferior con 8 segmentos */}
+                    <div className="flex items-center gap-1 pt-1 border-t border-cyan-400/10">
+                      {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
                         <div
                           key={idx}
-                          className={`h-1.5 flex-1 rounded-sm transition-all duration-300 ${
+                          className={`h-1 flex-1 rounded-sm transition-all duration-300 ${
                             idx < currentStep
-                              ? 'bg-cyan-400 shadow-[0_0_6px_rgba(0,242,255,0.7)]'
+                              ? 'bg-cyan-400 shadow-[0_0_5px_rgba(0,242,255,0.7)]'
                               : idx === currentStep
-                              ? 'bg-cyan-400 shadow-[0_0_10px_#00f2ff] animate-pulse'
+                              ? 'bg-cyan-400 shadow-[0_0_8px_#00f2ff] animate-pulse'
                               : 'bg-zinc-800'
                           }`}
                         />
                       ))}
-                      <span className="text-[9px] text-zinc-400 font-mono font-bold ml-1 shrink-0">
-                        0{currentStep + 1}/06
+                      <span className="text-[8px] text-zinc-400 font-mono font-bold ml-1 shrink-0">
+                        0{Math.min(8, currentStep + 1)}/08
                       </span>
                     </div>
                   </div>

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   CornerUpLeft, X, Search, Lock, MapPin, Wrench, Bot, FileText, Package, Clock, 
-  Pickaxe, Radio, Box, Check, Trash2, Rocket, Sparkles, ChevronDown, ChevronUp, Layers
+  Pickaxe, Radio, Box, Check, Trash2, Rocket, Sparkles, ChevronDown, ChevronUp, Layers, Swords
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAudioEngine } from '../hooks/useAudioEngine';
@@ -11,6 +11,9 @@ import { GalaxyFrame } from './CanView';
 import { stackAssets, StackedAsset } from '../utils/assetStacker';
 import { useTutorialStore } from '../store/useTutorialStore';
 import { MiningView } from './MiningView';
+import { DominationView } from './DominationView';
+import { isDominationExpeditionRow } from '../services/dominationService';
+import { ParallaxTiltCard } from './ui/parallax-tilt-card';
 
 export interface Asset {
   id: string;
@@ -164,7 +167,7 @@ export type LeftMenuCategory = 'Fleets' | 'Naves' | 'Astrobots' | 'Tools' | 'Con
 export type SelectionStep = 'GC' | 'GAL' | 'SC' | 'SS' | 'PLANETA';
 
 export interface ExpeditionViewProps {
-  initialView?: 'selection' | 'flights' | 'mining';
+  initialView?: 'selection' | 'flights' | 'mining' | 'domination';
   onBack?: () => void;
   triggerNotification?: (text: string, payload?: any) => void;
 }
@@ -212,8 +215,8 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
   const { t } = useTranslation();
   const { playSfx } = useAudioEngine();
 
-  const [viewMode, setViewMode] = useState<'expeditions' | 'mining'>(
-    initialView === 'mining' ? 'mining' : 'expeditions'
+  const [viewMode, setViewMode] = useState<'expeditions' | 'mining' | 'domination'>(
+    initialView === 'mining' ? 'mining' : initialView === 'domination' ? 'domination' : 'expeditions'
   );
 
   const [currentStep, setCurrentStep] = useState<SelectionStep>('GC');
@@ -750,7 +753,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
         { data: rewardLogs }
       ] = await Promise.all([
         supabase.from('expedition_history').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
-        supabase.from('active_expeditions').select('*').eq('user_id', userId).in('status', ['CLAIMED', 'SUCCESS']).order('launch_time', { ascending: false }),
+        supabase.from('active_expeditions').select('*').eq('user_id', userId).in('status', ['CLAIMED', 'SUCCESS']),
         supabase.from('expedition_logs').select('*').eq('user_id', userId).not('rewards_looted', 'is', null).order('created_at', { ascending: false })
       ]);
 
@@ -880,9 +883,14 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
         }
       });
 
-      const { data: uBadges } = await supabase.from('user_badges_unlocked').select('*, seed_badges(*)').eq('user_id', userId);
-      (uBadges || []).forEach((b: any) => {
-        const item = b.seed_badges;
+      // Cargar insignias desacopladas sin join implícito PostgREST (evita HTTP 400)
+      const [{ data: uBadgesRaw }, { data: seedBadgesRaw }] = await Promise.all([
+        supabase.from('user_badges_unlocked').select('id, badge_id, user_id').eq('user_id', userId),
+        supabase.from('seed_badges').select('id, mining_bonus, effect, skill_bonus, skills')
+      ]);
+      const seedBadgesMap = new Map((seedBadgesRaw || []).map((sb: any) => [String(sb.id), sb]));
+      (uBadgesRaw || []).forEach((b: any) => {
+        const item = seedBadgesMap.get(String(b.badge_id));
         if (item) {
           globalNetBonus += Number(item.mining_bonus || item.effect || item.skill_bonus || 0);
           if (JSON.stringify(item.skills || {}).includes('crystal') || JSON.stringify(item.skills || {}).includes('cristal')) {
@@ -1056,10 +1064,16 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
         .from('active_expeditions')
         .select('*')
         .eq('user_id', userId)
-        .neq('status', 'CLAIMED')
-        .order('launch_time', { ascending: false });
+        .neq('status', 'CLAIMED');
 
-      if (expData) setActiveExpeditions(expData);
+      if (expData) {
+        const sortedExp = [...expData].sort((a: any, b: any) => {
+          const ta = new Date(a?.launch_time || a?.departure_time || a?.created_at || 0).getTime();
+          const tb = new Date(b?.launch_time || b?.departure_time || b?.created_at || 0).getTime();
+          return tb - ta;
+        });
+        setActiveExpeditions(sortedExp);
+      }
 
       const { data: logsData } = await supabase.from('expedition_logs').select('*').eq('user_id', userId).order('created_at', { ascending: false });
       if (logsData) {
@@ -1413,7 +1427,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
     return activeExpeditions.filter(exp => {
       if (exp.status === 'CLAIMED') return false;
 
-      const expType = exp.type || 'EXPLORATION';
+      const expType = isDominationExpeditionRow(exp) ? 'DOMINATION' : (exp.type || 'EXPLORATION');
       if (activeFlightCategory !== 'ALL' && activeFlightCategory !== 'HISTORIAL' && expType !== activeFlightCategory) return false;
 
       if (flightSearchQuery.trim() !== '') {
@@ -1456,6 +1470,21 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
   if (viewMode === 'mining') {
     return (
       <MiningView
+        onBack={() => {
+          setViewMode('expeditions');
+          if (initialView === 'flights' && onBack) {
+            onBack();
+          }
+        }}
+        triggerNotification={triggerNotification}
+      />
+    );
+  }
+
+  // ⚔️ VISTA DEDICADA DE DOMINACIÓN, PVP, QMP Y RANKINGS
+  if (viewMode === 'domination') {
+    return (
+      <DominationView
         onBack={() => {
           setViewMode('expeditions');
           if (initialView === 'flights' && onBack) {
@@ -1510,30 +1539,19 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                 return (
                   <button
                     key={cat}
-                    disabled={isDomination}
                     onClick={() => {
-                      if (!isDomination) {
-                        playSfx(660);
-                        setActiveFlightCategory(cat);
-                      }
+                      playSfx(660);
+                      setActiveFlightCategory(cat);
                     }}
-                    className={`relative px-3 py-1.5 rounded-lg text-[8px] font-mono font-bold uppercase transition-all border whitespace-nowrap overflow-hidden ${
-                      isDomination
-                        ? 'bg-[#05080c] text-zinc-600 border-zinc-800 opacity-30 grayscale cursor-not-allowed pointer-events-none'
-                        : activeFlightCategory === cat
-                        ? 'bg-cyan-950 text-cyan-300 border-cyan-500/60 font-black shadow-[0_0_8px_rgba(6,182,212,0.3)] cursor-pointer'
-                        : 'bg-[#0a0f14] text-zinc-400 border-transparent hover:text-white cursor-pointer'
+                    className={`relative px-3 py-1.5 rounded-lg text-[8px] font-mono font-bold uppercase transition-all border whitespace-nowrap overflow-hidden cursor-pointer ${
+                      activeFlightCategory === cat
+                        ? isDomination
+                          ? 'bg-red-950 text-red-300 border-red-500/70 font-black shadow-[0_0_8px_rgba(239,68,68,0.35)]'
+                          : 'bg-cyan-950 text-cyan-300 border-cyan-500/60 font-black shadow-[0_0_8px_rgba(6,182,212,0.3)]'
+                        : 'bg-[#0a0f14] text-zinc-400 border-transparent hover:text-white'
                     }`}
                   >
                     {cat === 'HISTORIAL' ? 'HISTORIAL (ÚLTIMAS 10)' : cat}
-                    {isDomination && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/60 backdrop-blur-[1px]">
-                        <span className="text-[6px] font-black text-red-500 bg-red-950/80 px-1 py-0.5 rounded border border-red-800 shadow-sm flex items-center gap-0.5">
-                          <Lock className="w-2 h-2" />
-                          [ LOCKED ]
-                        </span>
-                      </div>
-                    )}
                   </button>
                 );
               })}
@@ -1544,6 +1562,15 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                   className="px-2.5 py-1 bg-amber-950/80 hover:bg-amber-900 border border-amber-500/80 text-amber-300 rounded-lg text-[8px] font-black uppercase tracking-wider flex items-center gap-1 shadow-[0_0_8px_rgba(245,158,11,0.3)] cursor-pointer shrink-0 transition-all active:scale-95"
                 >
                   <Pickaxe className="w-3 h-3 text-amber-400" /> ABRIR CENTRO DE MINERÍA
+                </button>
+              )}
+
+              {activeFlightCategory === 'DOMINATION' && (
+                <button
+                  onClick={() => { playSfx(880); setViewMode('domination'); }}
+                  className="px-2.5 py-1 bg-red-950/80 hover:bg-red-900 border border-red-500/80 text-red-300 rounded-lg text-[8px] font-black uppercase tracking-wider flex items-center gap-1 shadow-[0_0_8px_rgba(239,68,68,0.3)] cursor-pointer shrink-0 transition-all active:scale-95"
+                >
+                  <Swords className="w-3 h-3 text-red-400" /> ABRIR CENTRO DE DOMINACIÓN & PVP
                 </button>
               )}
             </div>
@@ -1945,26 +1972,10 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
             <div className="w-full sm:w-[300px] shrink-0 border border-cyan-500/20 bg-[#05070a] rounded-xl p-2 flex flex-col justify-between shadow-2xl h-auto">
               <div className="flex flex-col gap-2">
                 
-                {/* CONMUTADOR PRINCIPAL: EXPLORACIÓN vs MINERÍA ORBITAL */}
+                {/* CABECERA DE COORDENADAS GC */}
                 <div className="flex items-center justify-between border-b border-cyan-950 pb-2 text-left gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5 p-0.5 bg-black/60 border border-cyan-950 rounded-lg">
-                    <button
-                      onClick={() => { playSfx(660); setViewMode('expeditions'); }}
-                      className="px-3 py-1 rounded text-[8.5px] font-mono uppercase font-bold transition-all cursor-pointer bg-cyan-950 text-cyan-300 border border-cyan-500 shadow-sm font-black"
-                    >
-                      🚀 EXPLORACIÓN Y CONQUISTA
-                    </button>
-                    <button
-                      data-tutorial-id="gd-tut-switch-mining"
-                      onClick={() => { playSfx(880); setViewMode('mining'); }}
-                      className="px-3 py-1 rounded text-[8.5px] font-mono uppercase font-bold transition-all cursor-pointer flex items-center gap-1 text-amber-400/80 hover:text-amber-300 hover:bg-amber-950/30"
-                    >
-                      <Pickaxe className="w-3 h-3" /> MINERÍA ORBITAL
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <div className="hidden sm:flex items-center gap-1.5">
+                  <div className="flex items-center gap-2 w-full justify-between">
+                    <div className="flex items-center gap-1.5">
                       <MapPin className="w-3.5 h-3.5 text-cyan-400 animate-bounce" />
                       <span className="text-[10px] font-black tracking-widest text-white uppercase">COORDENADAS GC</span>
                     </div>
@@ -2227,12 +2238,39 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                 )}
               </div>
 
-              <div className="flex-shrink-0 w-full border-t border-cyan-500/30 flex items-center justify-center p-2 sm:p-4 bg-[#020508]/80">
+              <div className="flex-shrink-0 w-full border-t border-cyan-500/30 flex flex-wrap items-center justify-between gap-3 p-3 sm:p-4 bg-[#020508]/90">
+                <div className="flex flex-wrap items-stretch gap-3 flex-1 min-w-0">
+                  <ParallaxTiltCard
+                    title="EXPLORACIÓN Y CONQUISTA"
+                    description="Rutas estelares y conquista"
+                    icon={<Rocket className="w-4 h-4" />}
+                    accent="cyan"
+                    active={true}
+                    onClick={() => { playSfx(660); setViewMode('expeditions'); }}
+                  />
+                  <ParallaxTiltCard
+                    dataTutorialId="gd-tut-switch-mining"
+                    title="MINERÍA ORBITAL"
+                    description="Extracción de metal y cristal"
+                    icon={<Pickaxe className="w-4 h-4" />}
+                    accent="amber"
+                    onClick={() => { playSfx(880); setViewMode('mining'); }}
+                  />
+                  <ParallaxTiltCard
+                    dataTutorialId="gd-tut-switch-domination"
+                    title="DOMINACIÓN & PVP"
+                    description="Combate estelar y rankings"
+                    icon={<Swords className="w-4 h-4" />}
+                    accent="red"
+                    onClick={() => { playSfx(880); setViewMode('domination'); }}
+                  />
+                </div>
+
                 {selectedSC && (
                   <button
                     data-tutorial-id="gd-tut-armar-flota"
                     onClick={() => { playSfx(880); setIsDispatchPanelActive(true); }}
-                    className="px-8 py-3.5 bg-gradient-to-r from-cyan-600 to-teal-600 border border-cyan-400 text-white text-[11px] font-black uppercase rounded-lg shadow-lg cursor-pointer hover:brightness-110 active:scale-95 transition-all"
+                    className="px-6 sm:px-8 py-3 bg-gradient-to-r from-cyan-600 to-teal-600 border border-cyan-400 text-white text-[10px] sm:text-[11px] font-black tracking-wider uppercase rounded-xl shadow-[0_0_16px_rgba(6,182,212,0.4)] cursor-pointer hover:brightness-110 active:scale-95 transition-all shrink-0"
                   >
                     ARMAR FLOTA
                   </button>

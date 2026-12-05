@@ -12,6 +12,7 @@ import { CanView, GalaxyFrame } from '../components/CanView';
 import { ProfileView } from '../components/ProfileView';
 import { NotificationsView } from '../components/NotificationsView';
 import { MissionView } from '../components/MissionView';
+import { RankingsView } from '../components/RankingsView';
 import { SettingsModal } from '../components/SettingsModal';
 import { GDTutorialOverlay } from '../components/GDTutorialOverlay';
 import { useTutorialStore } from '../store/useTutorialStore';
@@ -54,7 +55,7 @@ interface SectorCard {
   title: string;
   description: string;
   imageSrc: string;
-  targetTab?: "inventory" | "marketplace" | "phantom" | "can" | "mission";
+  targetTab?: "inventory" | "marketplace" | "phantom" | "can" | "mission" | "rankings";
   targetWindow?: "expeditions" | "alliance" | "profile" | "settings";
 }
 
@@ -135,7 +136,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
     }
   ], [t]);
 
-  const [activeTab, setActiveTab] = useState<"home" | "marketplace" | "phantom" | "can" | "inventory" | "mission">("home");
+  const [activeTab, setActiveTab] = useState<"home" | "marketplace" | "phantom" | "can" | "inventory" | "mission" | "rankings">("home");
   const [activeWindow, setActiveWindow] = useState<"home" | "expeditions" | "mining" | "alliance" | "profile" | "settings">("home");
 
   const [showFlightsModal, setShowFlightsModal] = useState<boolean>(false);
@@ -560,6 +561,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
           activeTab === 'phantom' ? 'PHANTOM' :
           activeTab === 'inventory' ? 'INVENTORY' :
           activeTab === 'mission' ? 'MISSION' :
+          activeTab === 'rankings' ? 'RANKINGS' :
           activeTab === 'can' ? 'CAN' :
           activeWindow === 'expeditions' ? 'EXPEDITIONS' :
           'MAIN'
@@ -575,6 +577,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
             // 🔒 Pestaña bloqueada en el Header
             return; 
           }
+          else if (tab === 'RANKINGS') { setActiveTab('rankings'); setActiveWindow('home'); }
         }}
         unreadNotificationsCount={unreadCount}
         onOpenNotifications={() => {
@@ -801,6 +804,13 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
             <MissionView 
               triggerNotification={handleTriggerNotification} 
               onBack={() => { setActiveTab("home"); setActiveWindow("home"); }} 
+            />
+          )}
+
+          {activeTab === "rankings" && (
+            <RankingsView
+              triggerNotification={handleTriggerNotification}
+              onBack={() => { setActiveTab("home"); setActiveWindow("home"); }}
             />
           )}
 

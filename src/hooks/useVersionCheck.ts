@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 
 // Versión actual del cliente — sincronizada con package.json / tauri.conf.json
-export const CLIENT_VERSION = '1.1.4';
+export const CLIENT_VERSION = '1.1.5';
 
 /**
  * Compara dos strings SemVer (MAJOR.MINOR.PATCH).
