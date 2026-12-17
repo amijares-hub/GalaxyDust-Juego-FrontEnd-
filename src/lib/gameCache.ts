@@ -3,7 +3,16 @@ import { supabase } from './supabase';
 const CACHE_KEY_PREFIX = 'GD_GAME_CACHE_';
 const CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutos de validez en memoria local
 const CATALOGS_CACHE_KEY = 'gd_catalogs_v1';
+const SKILL_CATALOGS_CACHE_KEY = 'gd_skill_catalogs_v1';
 const CATALOGS_TTL_MS = 1000 * 60 * 60 * 24; // 24 horas de validez para catálogos estáticos
+
+export interface SkillCatalogsCache {
+    registry: any[];
+    seeds: any[];
+}
+
+let memorySkillCatalogs: SkillCatalogsCache | null = null;
+let skillCatalogsUnavailable = false;
 
 // Assets multimedia críticos que se precargarán en RAM
 const CRITICAL_ASSETS = [
@@ -147,5 +156,62 @@ export const preloadGameDataAndAssets = async (
     } catch (error) {
         console.error("Error durante el Preloader:", error);
         onProgress(100, "INICIANDO EN MODO DIRECTO...");
+    }
+};
+
+/**
+ * 🧠 Caché local de catálogos de skills (matrix_skills_registry y seed_skills) con TTL 24h y proyecciones explícitas (sin SELECT *)
+ */
+export const getCachedSkillCatalogs = async (): Promise<SkillCatalogsCache> => {
+    if (memorySkillCatalogs) {
+        return memorySkillCatalogs;
+    }
+
+    try {
+        const raw = localStorage.getItem(SKILL_CATALOGS_CACHE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Date.now() - parsed.timestamp < CATALOGS_TTL_MS && parsed.data) {
+                memorySkillCatalogs = parsed.data;
+                return parsed.data;
+            }
+        }
+    } catch {}
+
+    if (skillCatalogsUnavailable) {
+        return { registry: [], seeds: [] };
+    }
+
+    try {
+        const [regRes, seedRes] = await Promise.all([
+            supabase
+                .from('matrix_skills_registry')
+                .select('id, skill_key, category, target_stat, modifier_value, description')
+                .limit(200),
+            supabase
+                .from('seed_skills')
+                .select('id, code, name, category, effect_type, effect_value, description')
+                .limit(200),
+        ]);
+
+        const registry = !regRes.error && Array.isArray(regRes.data) ? regRes.data : [];
+        const seeds = !seedRes.error && Array.isArray(seedRes.data) ? seedRes.data : [];
+
+        if (regRes.error && seedRes.error) {
+            skillCatalogsUnavailable = true;
+        }
+
+        const result: SkillCatalogsCache = { registry, seeds };
+        memorySkillCatalogs = result;
+        try {
+            localStorage.setItem(
+                SKILL_CATALOGS_CACHE_KEY,
+                JSON.stringify({ timestamp: Date.now(), data: result })
+            );
+        } catch {}
+        return result;
+    } catch {
+        skillCatalogsUnavailable = true;
+        return { registry: [], seeds: [] };
     }
 };

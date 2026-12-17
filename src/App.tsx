@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AuthView } from './components/AuthView';
 import { Homepage } from './pages/Homepage';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, Shield } from 'lucide-react';
 
 import { GamePreloader } from './components/GamePreloader';
 import { useUpdater } from './hooks/useUpdater';
@@ -43,43 +43,48 @@ function AppContent() {
   }
 
   // 1. PRIORIDAD ABSOLUTA: SI ES RECUPERACIÓN DE CONTRASEÑA, RENDERIZAR AuthView DE INMEDIATO
-  const isRecoveryMode = typeof window !== 'undefined' && (
-    window.location.search.includes('code=') ||
-    window.location.search.includes('recovery=true') ||
-    window.location.hash.includes('type=recovery') ||
-    window.location.hash.includes('access_token') ||
-    screen === 'reset_password' ||
-    showNewPasswordModal === true ||
-    Boolean(user?.mustResetPassword)
-  );
+  const isRecoveryMode =
+    typeof window !== 'undefined' &&
+    (window.location.search.includes('code=') ||
+      window.location.search.includes('recovery=true') ||
+      window.location.hash.includes('type=recovery') ||
+      window.location.hash.includes('access_token') ||
+      screen === 'reset_password' ||
+      showNewPasswordModal === true ||
+      Boolean(user?.mustResetPassword));
 
-  // Forzar Giro y Pantalla Completa Automáticos (Zero Click)
+  // Intentar bloqueo de orientación horizontal en dispositivos compatibles sin generar ruido en consola
   useEffect(() => {
-    if (window.screen?.orientation && 'lock' in window.screen.orientation) {
-      (window.screen.orientation as any).lock('landscape').catch(() => {});
-    }
+    if (typeof window === 'undefined') return;
 
-    const autoLockFullscreen = () => {
-      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-        document.documentElement.requestFullscreen().then(() => {
-          (window.screen?.orientation as any)?.lock?.('landscape').catch(() => {});
-        }).catch(() => {});
-      } else if (window.screen?.orientation && 'lock' in window.screen.orientation) {
-        (window.screen.orientation as any).lock('landscape').catch(() => {});
+    const tryLandscapeLock = () => {
+      try {
+        if (window.screen?.orientation && 'lock' in window.screen.orientation) {
+          (window.screen.orientation as any).lock('landscape').catch(() => {});
+        }
+      } catch {
+        // Ignorado de forma segura en navegadores o entornos restringidos
       }
     };
 
-    window.addEventListener('click', autoLockFullscreen, { once: true });
-    window.addEventListener('touchstart', autoLockFullscreen, { once: true });
+    tryLandscapeLock();
+
+    const handleFirstInteraction = () => {
+      tryLandscapeLock();
+    };
+
+    window.addEventListener('click', handleFirstInteraction, { once: true, passive: true });
+    window.addEventListener('touchstart', handleFirstInteraction, { once: true, passive: true });
 
     return () => {
-      window.removeEventListener('click', autoLockFullscreen);
-      window.removeEventListener('touchstart', autoLockFullscreen);
+      window.removeEventListener('click', handleFirstInteraction);
+      window.removeEventListener('touchstart', handleFirstInteraction);
     };
   }, []);
 
   // Activar música ambiental en pantalla de inicio / sesión activa
   useEffect(() => {
+    if (typeof window === 'undefined') return;
     if (!showNewPasswordModal && screen !== 'reset_password' && !isRecoveryMode) {
       window.dispatchEvent(new CustomEvent('gd_play_bg_music'));
     }
@@ -93,10 +98,15 @@ function AppContent() {
   // Pantalla de carga mientras se sincroniza la sesión
   if (isInitializing && !initTimeout) {
     return (
-      <div className="w-screen h-screen bg-[#0C0D0E] flex flex-col items-center justify-center text-cyan-500 font-mono space-y-4 select-none">
-        <RefreshCw className="w-8 h-8 animate-spin" />
-        <div className="text-[10px] tracking-[0.3em] uppercase animate-pulse">
-          Sincronizando Estado C.A.N...
+      <div className="w-screen h-screen bg-[#04080e] flex flex-col items-center justify-center text-cyan-400 font-mono space-y-4 select-none relative overflow-hidden">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(0,242,255,0.12),transparent_65%)] pointer-events-none" />
+        <div className="relative flex items-center justify-center">
+          <div className="w-12 h-12 rounded-full border border-cyan-500/30 border-t-cyan-400 animate-spin" />
+          <Shield className="w-5 h-5 text-cyan-300 absolute" />
+        </div>
+        <div className="flex items-center gap-2 text-[10px] tracking-[0.28em] uppercase font-bold text-cyan-300">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+          <span>Sincronizando Estado C.A.N...</span>
         </div>
       </div>
     );

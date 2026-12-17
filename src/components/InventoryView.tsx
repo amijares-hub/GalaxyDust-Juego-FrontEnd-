@@ -1,1050 +1,1237 @@
-import React, { useState, useMemo, useEffect } from "react";
-import { useTranslation } from "react-i18next";
-import { motion, AnimatePresence } from "framer-motion";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
+  Search,
+  LayoutGrid,
+  List,
   ChevronLeft,
   ChevronRight,
-  Lock,
-  Search,
-  ChevronDown,
-  Layers,
-  Sparkles
-} from "lucide-react";
-import { Button } from "./ui/joly-button";
-import { FleetManager } from "./FleetManager";
-import { Scroller } from "./ui/Scroller";
-import { supabase } from "../lib/supabase";
-import {
-  useInventory,
-  resolveImageUrl,
-  FALLBACK_HOLOGRAM_SVG,
-  type InventoryItem
-} from "../hooks/useInventory";
-import { useAudioEngine } from "../hooks/useAudioEngine";
-import { stackAssets, StackedAsset } from "../utils/assetStacker";
-import { useTutorialStore } from "../store/useTutorialStore";
-import { CachedImage } from "./CachedImage";
-import { normalizeStorageUrl } from "../lib/assetCache";
+  RefreshCw,
+  CheckSquare,
+  Square,
+  X,
+  Check,
+  Sparkles,
+  Package,
+  Shield,
+} from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { useAudioEngine } from '../hooks/useAudioEngine';
+import { CachedImage } from './CachedImage';
+import { FALLBACK_HOLOGRAM_SVG, resolveImageUrl } from '../hooks/useInventory';
+import { normalizeStorageUrl } from '../lib/assetCache';
 
-export type { InventoryItem } from "../hooks/useInventory";
+export type InventoryCategoryKey =
+  | 'ALL'
+  | 'FLEETS'
+  | 'SHIPS'
+  | 'STRUCTURES'
+  | 'DEFENSES'
+  | 'ASTROBOTS'
+  | 'TECHNOLOGIES'
+  | 'BLUEPRINTS'
+  | 'BADGES'
+  | 'LICENSES'
+  | 'TOOLS'
+  | 'CONSUMIBLES'
+  | 'QMPS'
+  | 'MATERIALICERS'
+  | 'BAGS'
+  | 'REPAIR_KITS';
 
-const ITEMS_PER_PAGE = 30;
-
-const handleSmartImgError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
-  const target = e.currentTarget;
-  const currentSrc = target.src;
-
-  if (currentSrc.startsWith('data:')) return;
-
-  // Intentar alternar mayúsculas/minúsculas en la extensión (.png <-> .PNG) una vez
-  if (!target.dataset.retriedCase) {
-    target.dataset.retriedCase = 'true';
-    if (currentSrc.endsWith('.png')) {
-      target.src = currentSrc.slice(0, -4) + '.PNG';
-      return;
-    }
-    if (currentSrc.endsWith('.PNG')) {
-      target.src = currentSrc.slice(0, -4) + '.png';
-      return;
-    }
-  }
-
-  target.onerror = null;
-  target.src = FALLBACK_HOLOGRAM_SVG;
-};
-
-const getShipStats = (char: any) => {
-  const raw = char.seed_ships || char.seed_data || char || {};
-  const stats = char.tactical_stats || {};
-
-  return {
-    name: raw.ship_name || raw.name || char.ship_name || char.name || 'NAVE DESCONOCIDA',
-    description: raw.description || char.description || 'Sin especificaciones tácticas archivadas.',
-    type: raw.type || char.type || 'Spaceships',
-    company: raw.company || char.company || 'NOVA',
-    collection: raw.collection || char.collection || 'ESTÁNDAR',
-    rarity: raw.rarity || char.rarity || 'COMMON',
-    size: raw.size || char.size || 'MEDIUM',
-    engine: raw.engine || char.engine || 'WARP DRIVE CLASS I',
-
-    cargo: Number(raw.cargo ?? char.cargo ?? stats.cargo ?? 0),
-    production: Number(raw.production ?? char.production ?? stats.production ?? 0),
-
-    health: Number(raw.health ?? char.health ?? raw.hp ?? stats.hp ?? 0),
-    shield: Number(raw.shield ?? char.shield ?? stats.shield ?? 0),
-    defense: Number(raw.defense ?? char.defense ?? stats.defense ?? 0),
-    speed: Number(raw.speed ?? char.speed ?? stats.speed ?? 0),
-
-    attack: Number(raw.attack ?? char.attack ?? stats.attack ?? stats.kinetic_attack ?? 0),
-    ionAttack: Number(raw.ion_attack ?? raw.ionAttack ?? char.ion_attack ?? stats.ionic_attack ?? 0),
-    laserAttack: Number(raw.laser_attack ?? raw.laserAttack ?? char.laser_attack ?? stats.laser_attack ?? 0),
-    plasmaAttack: Number(raw.plasma_attack ?? raw.plasmaAttack ?? char.plasma_attack ?? stats.plasma_attack ?? 0),
-    gravitonAttack: Number(raw.graviton_attack ?? raw.gravitonAttack ?? char.graviton_attack ?? stats.graviton_attack ?? 0),
-  };
-};
-
-const getItemCategory = (item: InventoryItem): string => {
-  const cat = String(item.category || "").toLowerCase().trim();
-  const type = String((item as any).type || "").toLowerCase().trim();
-
-  if (cat === "fleets" || cat === "fleet" || (item as any).is_fleet) return "Fleets";
-
-  if (
-    ["spaceships", "spaceship", "ships", "ship", "naves", "nave"].includes(cat) ||
-    ["spaceships", "spaceship", "ships", "ship", "naves", "nave"].includes(type)
-  ) {
-    return "Spaceships";
-  }
-
-  if (
-    ["structures", "structure", "estructura", "estructuras"].includes(cat) ||
-    ["structures", "structure", "estructura", "estructuras"].includes(type)
-  ) {
-    return "Structures";
-  }
-
-  if (
-    ["defense", "defenses", "defensa", "defensas"].includes(cat) ||
-    ["defense", "defenses", "defensa", "defensas"].includes(type)
-  ) {
-    return "Defense";
-  }
-
-  if (
-    ["astrobots", "astrobot", "robot", "robots"].includes(cat) ||
-    ["astrobots", "astrobot", "robot", "robots"].includes(type)
-  ) {
-    return "Astrobots";
-  }
-
-  if (
-    ["tecnology", "technology", "technologies", "tech", "tecnologia", "tecnología"].includes(cat) ||
-    ["tecnology", "technology", "technologies", "tech", "tecnologia", "tecnología"].includes(type)
-  ) {
-    return "Tecnology";
-  }
-
-  if (
-    ["blueprints", "blueprint", "plano", "planos"].includes(cat) ||
-    ["blueprints", "blueprint", "plano", "planos"].includes(type)
-  ) {
-    return "Blueprints";
-  }
-
-  if (
-    ["badges", "badge", "insignia", "insignias"].includes(cat) ||
-    ["badges", "badge", "insignia", "insignias"].includes(type)
-  ) {
-    return "Badges";
-  }
-
-  if (
-    ["licencia", "license", "licenses", "licencias"].includes(cat) ||
-    ["licencia", "license", "licenses", "licencias"].includes(type)
-  ) {
-    return "Licencia";
-  }
-
-  if (
-    ["tools", "tool", "herramientas", "herramienta"].includes(cat) ||
-    ["tools", "tool", "herramientas", "herramienta"].includes(type)
-  ) {
-    return "Tools";
-  }
-
-  if (
-    ["consumibles", "consumables", "consumable"].includes(cat) ||
-    ["consumibles", "consumables", "consumable"].includes(type)
-  ) {
-    return "Consumibles";
-  }
-
-  if (cat) {
-    if (cat.includes("ship") || cat.includes("nave")) return "Spaceships";
-    if (cat.includes("struct") || cat.includes("estruct")) return "Structures";
-    if (cat.includes("defen")) return "Defense";
-    if (cat.includes("bot") || cat.includes("robot")) return "Astrobots";
-    if (cat.includes("tech") || cat.includes("tecno")) return "Tecnology";
-    if (cat.includes("print") || cat.includes("plano")) return "Blueprints";
-    if (cat.includes("badge") || cat.includes("insign")) return "Badges";
-    if (cat.includes("licen")) return "Licencia";
-    if (cat.includes("tool") || cat.includes("herram")) return "Tools";
-    if (cat.includes("consum")) return "Consumibles";
-  }
-
-  return "Spaceships";
-};
-
-const matchInventoryCategory = (item: InventoryItem, selectedSidebarKey: string): boolean => {
-  if (!selectedSidebarKey || selectedSidebarKey === "All") return true;
-  if (selectedSidebarKey === "Favorites") return Boolean(item.favorite);
-
-  const determinedCategory = getItemCategory(item);
-  return determinedCategory.toLowerCase() === selectedSidebarKey.toLowerCase();
-};
-
-interface AssetCardProps {
-  asset: {
-    id: string;
-    name: string;
-    image?: string;
-    image_url?: string;
-    avatar_url?: string;
-    icon_url?: string;
-    img_url?: string;
-    rarity?: 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY' | 'EXCLUSIVE';
-    quantity: number;
-    category?: string;
-    power?: number;
-    isInFlight?: boolean;
-    unlocked?: boolean;
-    level?: number;
-    favorite?: boolean;
-  };
-  isSelected?: boolean;
-  onClick?: () => void;
+export interface InventoryAssetRecord {
+  id: string;
+  sourceTable: string;
+  category: Exclude<InventoryCategoryKey, 'ALL'>;
+  name: string;
+  rarityLabel: string;
+  rarityClass: 'EXCLUSIVE' | 'STANDARD' | 'RARE' | 'EPIC';
+  quantity: number;
+  level: number;
+  inUse: boolean;
+  description: string;
+  imageUrl: string;
+  cargo: number;
+  power: number;
+  attack: number;
+  laserAttack: number;
+  plasmaAttack: number;
+  ionAttack: number;
+  gravitonAttack: number;
+  health: number;
+  shield: number;
+  defense: number;
+  speed: number;
+  skills: string[];
 }
-
-export const AssetCard: React.FC<AssetCardProps> = ({ asset, isSelected, onClick }) => {
-  const rarity = (asset.rarity?.toUpperCase() || 'COMMON') as 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY' | 'EXCLUSIVE';
-
-  const rawImage =
-    (asset as any).image_url ||
-    asset.image ||
-    (asset as any).avatar_url ||
-    (asset as any).icon_url ||
-    (asset as any).img_url ||
-    '';
-  const imageSrc = normalizeStorageUrl(rawImage) || FALLBACK_HOLOGRAM_SVG;
-  const [imgError, setImgError] = useState(false);
-
-  useEffect(() => {
-    setImgError(false);
-  }, [imageSrc]);
-
-  const rarityStyles: Record<string, string> = {
-    COMMON: 'border-slate-600/50 text-slate-300 shadow-slate-950/40',
-    RARE: 'border-cyan-500/60 text-cyan-400 shadow-cyan-950/40',
-    EPIC: 'border-purple-500/70 text-purple-400 shadow-purple-950/40',
-    LEGENDARY: 'border-amber-500/70 text-amber-400 shadow-amber-950/40',
-    EXCLUSIVE: 'border-rose-500/80 text-rose-400 shadow-rose-950/40',
-  };
-
-  const activeBorder = isSelected
-    ? 'border-cyan-400 shadow-[0_0_12px_rgba(6,182,212,0.6)] ring-1 ring-cyan-400'
-    : (rarityStyles[rarity] || rarityStyles.COMMON);
-
-  const qty = asset.quantity || 1;
-  const isStacked = qty > 1;
-
-  return (
-    <div
-      onClick={onClick}
-      className={`
-        group relative flex flex-col justify-between
-        h-[115px] sm:h-[128px] w-full
-        rounded-md overflow-hidden cursor-pointer select-none
-        bg-gradient-to-b from-[#0a111c] via-[#04070c] to-[#020306]
-        border transition-all duration-150 transform-gpu
-        hover:scale-[1.02] hover:z-10
-        ${activeBorder}
-      `}
-    >
-      <div className="shrink-0 h-5 px-1.5 flex items-center justify-between z-10 bg-[#04080e]/95 border-b border-cyan-500/20">
-        <span className="text-[7.5px] sm:text-[8px] font-mono tracking-wider uppercase text-cyan-400 font-bold truncate max-w-[60%]">
-          {asset.category || 'ASSET'}
-        </span>
-        <span
-          className={`text-[8px] sm:text-[9px] font-mono font-black px-1.5 py-0.5 rounded leading-none shadow ${
-            isStacked
-              ? 'bg-amber-500/20 border border-amber-400/70 text-amber-300'
-              : 'bg-black/90 border border-cyan-500/40 text-cyan-300'
-          }`}
-        >
-          x{qty.toLocaleString()}
-        </span>
-      </div>
-
-      <div className="flex-1 min-h-0 w-full p-1 flex items-center justify-center relative overflow-hidden bg-black/40">
-        <div className="absolute inset-0 bg-radial from-cyan-500/10 via-transparent to-transparent opacity-30 group-hover:opacity-100 transition-opacity pointer-events-none" />
-
-        <CachedImage
-          src={imgError ? FALLBACK_HOLOGRAM_SVG : imageSrc}
-          fallbackSrc={FALLBACK_HOLOGRAM_SVG}
-          alt={asset.name}
-          className={`max-h-full max-w-full object-contain filter drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] group-hover:scale-105 transition-all duration-200 ${
-            asset.unlocked === false ? "grayscale opacity-50 brightness-50" : ""
-          }`}
-          loading="lazy"
-          decoding="async"
-          onError={(e) => {
-            setImgError(true);
-            handleSmartImgError(e);
-          }}
-        />
-
-        {asset.isInFlight && (
-          <div className="absolute top-1 left-1 px-1 py-0.5 rounded bg-red-950/90 border border-red-500 text-red-400 font-mono font-black text-[6.5px] z-20 uppercase tracking-widest animate-pulse">
-            EN VUELO
-          </div>
-        )}
-
-        {asset.level && asset.level > 1 && (
-          <div className="absolute top-1 right-1 px-1 py-0.5 rounded bg-black/80 border border-amber-500/50 text-amber-300 font-mono font-black text-[7px] z-20">
-            LVL {asset.level}
-          </div>
-        )}
-
-        {asset.unlocked === false && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/60 z-20">
-            <Lock className="w-4 h-4 text-cyan-400 drop-shadow-[0_0_8px_cyan]" />
-          </div>
-        )}
-      </div>
-
-      <div className="shrink-0 h-6 sm:h-7 px-1.5 py-0.5 flex flex-col justify-center z-10 bg-[#03060a]/95 border-t border-cyan-500/20">
-        <p className="text-[8.5px] sm:text-[9.5px] font-mono font-bold text-white truncate group-hover:text-cyan-300 transition-colors flex items-center justify-between leading-tight">
-          <span className="truncate">{asset.name}</span>
-          {asset.favorite && <span className="text-amber-400 text-[8px] shrink-0 ml-1">★</span>}
-        </p>
-        <div className="flex items-center justify-between leading-none mt-0.5">
-          <span className="text-[7px] sm:text-[7.5px] font-mono tracking-widest uppercase font-semibold text-cyan-400/70 truncate">
-            {asset.rarity || 'STANDARD'}
-          </span>
-          {asset.power ? (
-            <span className="text-[7px] sm:text-[7.5px] font-mono text-amber-400 font-bold shrink-0">
-              ⚡ {asset.power} POW
-            </span>
-          ) : null}
-        </div>
-      </div>
-
-      <div className="absolute top-0 inset-x-0 h-[1px] bg-cyan-400 opacity-0 group-hover:opacity-100 group-hover:animate-pulse pointer-events-none transition-opacity" />
-    </div>
-  );
-};
 
 interface InventoryViewProps {
-  playerGems: number;
-  setPlayerGems: React.Dispatch<React.SetStateAction<number>>;
-  playerPower: number;
-  setPlayerPower: React.Dispatch<React.SetStateAction<number>>;
-  playerGold?: number;
-  setPlayerGold?: React.Dispatch<React.SetStateAction<number>>;
-  triggerNotification: (text: string, e?: any) => void;
-  onBack: () => void;
+  triggerNotification?: (text: string, e?: any) => void;
 }
 
-export const InventoryView: React.FC<InventoryViewProps> = ({
-  playerPower,
-  triggerNotification,
-  onBack
-}) => {
-  const { items: characters, loading: isLoading, error: loadError, toggleFavorite: toggleFav } = useInventory();
+const SIDEBAR_CATEGORIES: { key: InventoryCategoryKey; label: string }[] = [
+  { key: 'ALL', label: 'TODOS LOS ACTIVOS' },
+  { key: 'FLEETS', label: 'FLEETS' },
+  { key: 'SHIPS', label: 'SHIPS' },
+  { key: 'STRUCTURES', label: 'STRUCTURES' },
+  { key: 'DEFENSES', label: 'DEFENSES' },
+  { key: 'ASTROBOTS', label: 'ASTROBOTS' },
+  { key: 'TECHNOLOGIES', label: 'TECHNOLOGIES' },
+  { key: 'BLUEPRINTS', label: 'BLUEPRINTS' },
+  { key: 'BADGES', label: 'BADGES' },
+  { key: 'LICENSES', label: 'LICENSES' },
+  { key: 'TOOLS', label: 'TOOLS' },
+  { key: 'CONSUMIBLES', label: 'CONSUMIBLES' },
+  { key: 'QMPS', label: 'QMPS' },
+  { key: 'MATERIALICERS', label: 'MATERIALICERS' },
+  { key: 'BAGS', label: 'BAGS' },
+  { key: 'REPAIR_KITS', label: 'REPAIR KITS' },
+];
+
+interface CategorySourceSpec {
+  userTable: string;
+  seedTable?: string;
+  category: Exclude<InventoryCategoryKey, 'ALL' | 'FLEETS'>;
+  fkCols: string[];
+  nameCols: string[];
+}
+
+const CATEGORY_SOURCES: CategorySourceSpec[] = [
+  {
+    userTable: 'user_ships',
+    seedTable: 'seed_ships',
+    category: 'SHIPS',
+    fkCols: ['ship_id', 'id_ship', 'id'],
+    nameCols: ['ship_name', 'name_ship', 'name', 'title'],
+  },
+  {
+    userTable: 'user_structures',
+    seedTable: 'seed_structures',
+    category: 'STRUCTURES',
+    fkCols: ['structure_id', 'building_id', 'id'],
+    nameCols: ['structure_name', 'name', 'title'],
+  },
+  {
+    userTable: 'user_defenses',
+    seedTable: 'seed_defenses',
+    category: 'DEFENSES',
+    fkCols: ['defense_id', 'id'],
+    nameCols: ['defense_name', 'name', 'title'],
+  },
+  {
+    userTable: 'user_astrobots',
+    seedTable: 'seed_astrobots',
+    category: 'ASTROBOTS',
+    fkCols: ['astrobot_id', 'id'],
+    nameCols: ['astrobot_name', 'name', 'title'],
+  },
+  {
+    userTable: 'user_technologies',
+    seedTable: 'seed_technologies',
+    category: 'TECHNOLOGIES',
+    fkCols: ['technology_id', 'tech_id', 'id'],
+    nameCols: ['technology_name', 'name', 'title'],
+  },
+  {
+    userTable: 'user_blueprints',
+    seedTable: 'seed_blueprints',
+    category: 'BLUEPRINTS',
+    fkCols: ['blueprint_id', 'id'],
+    nameCols: ['blueprint_name', 'name', 'title'],
+  },
+  {
+    userTable: 'user_badges',
+    seedTable: 'seed_badges',
+    category: 'BADGES',
+    fkCols: ['badge_id', 'id'],
+    nameCols: ['badge_name', 'name', 'title'],
+  },
+  {
+    userTable: 'user_licenses',
+    seedTable: 'seed_licenses',
+    category: 'LICENSES',
+    fkCols: ['license_id', 'id'],
+    nameCols: ['license_name', 'name', 'title'],
+  },
+  {
+    userTable: 'user_tools',
+    seedTable: 'seed_tools',
+    category: 'TOOLS',
+    fkCols: ['tool_id', 'id'],
+    nameCols: ['tool_name', 'name', 'title'],
+  },
+  {
+    userTable: 'user_consumibles',
+    seedTable: 'seed_consumables',
+    category: 'CONSUMIBLES',
+    fkCols: ['consumable_id', 'id'],
+    nameCols: ['consumable_name', 'name', 'title'],
+  },
+  {
+    userTable: 'user_qmps',
+    category: 'QMPS',
+    fkCols: ['qmp_id', 'id'],
+    nameCols: ['qmp_name', 'name', 'title'],
+  },
+  {
+    userTable: 'user_materialicers',
+    category: 'MATERIALICERS',
+    fkCols: ['materialicer_id', 'id'],
+    nameCols: ['materialicer_name', 'name', 'title'],
+  },
+  {
+    userTable: 'user_bags',
+    category: 'BAGS',
+    fkCols: ['bag_id', 'id'],
+    nameCols: ['bag_name', 'name', 'title'],
+  },
+  {
+    userTable: 'user_repair_kits',
+    category: 'REPAIR_KITS',
+    fkCols: ['repair_kit_id', 'kit_id', 'id'],
+    nameCols: ['name', 'title'],
+  },
+];
+
+const PAGE_SIZE = 24;
+
+const CUTOUT_MASK_STYLE: React.CSSProperties = {
+  WebkitMaskImage:
+    'radial-gradient(ellipse 70% 68% at 50% 50%, #000 56%, rgba(0,0,0,0.45) 78%, transparent 100%)',
+  maskImage:
+    'radial-gradient(ellipse 70% 68% at 50% 50%, #000 56%, rgba(0,0,0,0.45) 78%, transparent 100%)',
+};
+
+const toNum = (...vals: any[]): number => {
+  for (const v of vals) {
+    if (v !== undefined && v !== null && v !== '') {
+      const n = Number(v);
+      if (!Number.isNaN(n)) return n;
+    }
+  }
+  return 0;
+};
+
+const parseSkillsList = (rawSkills: any): string[] => {
+  if (!rawSkills) return [];
+  if (Array.isArray(rawSkills)) {
+    return rawSkills
+      .map((s) =>
+        typeof s === 'string'
+          ? s.trim()
+          : typeof s === 'object' && s !== null
+          ? String((s as any).name || (s as any).title || (s as any).skill || JSON.stringify(s))
+          : String(s)
+      )
+      .filter(Boolean);
+  }
+  if (typeof rawSkills === 'object') {
+    return Object.entries(rawSkills).map(([k, v]) => `${k}: ${String(v)}`);
+  }
+  if (typeof rawSkills === 'string') {
+    const trimmed = rawSkills.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+      try {
+        return parseSkillsList(JSON.parse(trimmed));
+      } catch {}
+    }
+    return trimmed
+      .split(/\s*\|\s*|;\s*|\r?\n+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [String(rawSkills)];
+};
+
+const safeAssetImage = (rawImg: any): string => {
+  if (!rawImg || typeof rawImg !== 'string' || !rawImg.trim()) {
+    return FALLBACK_HOLOGRAM_SVG;
+  }
+  const normalized = normalizeStorageUrl(resolveImageUrl(rawImg.trim()));
+  if (!normalized || normalized.includes('undefined') || normalized.includes('[object Object]')) {
+    return FALLBACK_HOLOGRAM_SVG;
+  }
+  return normalized;
+};
+
+const normalizeRarity = (
+  raw: any
+): { label: string; kind: InventoryAssetRecord['rarityClass'] } => {
+  const upper = String(raw || 'STANDARD').toUpperCase();
+  if (upper.includes('EXCL') || upper.includes('LEG')) {
+    return { label: 'EXCLUSIVO', kind: 'EXCLUSIVE' };
+  }
+  if (upper.includes('RARE') || upper.includes('RARO')) {
+    return { label: 'RARO', kind: 'RARE' };
+  }
+  if (upper.includes('EPIC') || upper.includes('ÉPICO')) {
+    return { label: 'ÉPICO', kind: 'EPIC' };
+  }
+  return { label: 'ESTÁNDAR', kind: 'STANDARD' };
+};
+
+const getRarityStyle = (kind: InventoryAssetRecord['rarityClass']) => {
+  switch (kind) {
+    case 'EXCLUSIVE':
+      return {
+        border: 'border-amber-400/55 hover:border-amber-300',
+        selectedBorder: 'border-amber-300 ring-2 ring-amber-400/40',
+        glow: 'from-amber-500/20 via-orange-500/10 to-transparent',
+        badge: 'text-amber-300 bg-amber-950/60 border-amber-500/40',
+        shadow: 'hover:shadow-[0_6px_20px_rgba(251,191,36,0.2)]',
+      };
+    case 'EPIC':
+      return {
+        border: 'border-fuchsia-400/50 hover:border-fuchsia-300',
+        selectedBorder: 'border-fuchsia-300 ring-2 ring-fuchsia-400/40',
+        glow: 'from-fuchsia-500/20 via-purple-500/10 to-transparent',
+        badge: 'text-fuchsia-300 bg-fuchsia-950/60 border-fuchsia-500/40',
+        shadow: 'hover:shadow-[0_6px_20px_rgba(217,70,239,0.2)]',
+      };
+    case 'RARE':
+      return {
+        border: 'border-sky-400/50 hover:border-sky-300',
+        selectedBorder: 'border-sky-300 ring-2 ring-sky-400/40',
+        glow: 'from-sky-500/20 via-cyan-500/10 to-transparent',
+        badge: 'text-sky-300 bg-sky-950/60 border-sky-500/40',
+        shadow: 'hover:shadow-[0_6px_20px_rgba(56,189,248,0.2)]',
+      };
+    default:
+      return {
+        border: 'border-cyan-500/30 hover:border-cyan-300/80',
+        selectedBorder: 'border-cyan-300 ring-2 ring-cyan-400/40',
+        glow: 'from-cyan-500/15 via-teal-500/5 to-transparent',
+        badge: 'text-cyan-300 bg-cyan-950/60 border-cyan-500/35',
+        shadow: 'hover:shadow-[0_6px_20px_rgba(34,211,238,0.18)]',
+      };
+  }
+};
+
+export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotification }) => {
   const { playSfx } = useAudioEngine();
-  const { t } = useTranslation();
+  const notifyRef = useRef(triggerNotification);
+  notifyRef.current = triggerNotification;
 
-  const [activeSidebarCategory, setActiveSidebarCategory] = useState<string>("All");
+  const [assetsPowerTotal, setAssetsPowerTotal] = useState<number>(0);
+  const [items, setItems] = useState<InventoryAssetRecord[]>([]);
+  const [fleetCount, setFleetCount] = useState<number>(0);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const isFetchingRef = useRef<boolean>(false);
+  const mountedRef = useRef<boolean>(true);
 
-  const [filterDropdown1, setFilterDropdown1] = useState<string>("ALL CLASES");
-  const [filterDropdown2, setFilterDropdown2] = useState<string>("TODOS LOS FILTROS");
-  const [modsEnabled, setModsEnabled] = useState<boolean>(false);
-  const [searchQuery, setSearchQuery] = useState<string>("");
-
-  const [showFilter1Modal, setShowFilter1Modal] = useState(false);
-  const [showFilter2Modal, setShowFilter2Modal] = useState(false);
-
-  const [selectedChar, setSelectedChar] = useState<InventoryItem | null>(null);
-
-  const [showSubModal, setShowSubModal] = useState<"fleet" | null>(null);
-  const [showSkillsPopup, setShowSkillsPopup] = useState(false);
-  const [fleets, setFleets] = useState<any[]>([]);
-
+  const [selectedCategory, setSelectedCategory] = useState<InventoryCategoryKey>('ALL');
+  const [rarityFilter, setRarityFilter] = useState<'ALL' | 'EXCLUSIVE' | 'STANDARD'>('ALL');
+  const [sortOrStateFilter, setSortOrStateFilter] = useState<'ALL' | 'IN_USE' | 'HIGH_QTY'>(
+    'ALL'
+  );
+  const [hideInUse, setHideInUse] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const [inspectedItem, setInspectedItem] = useState<InventoryAssetRecord | null>(null);
 
   useEffect(() => {
-    if (!selectedChar) {
-      setShowSubModal(null);
-      setShowSkillsPopup(false);
-    }
-  }, [selectedChar]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-  useEffect(() => {
-    if (showSubModal === "fleet") {
-      supabase.auth.getSession().then(({ data: { session } }) => {
-        if (!session?.user) return;
-        supabase.from("fleets").select("*").eq("user_id", session.user.id).then(({ data }) => {
-          if (data) setFleets(data);
-        });
-      });
-    }
-  }, [showSubModal]);
+  const fetchUserRowsByOwner = useCallback(
+    async (tableName: string, userId: string): Promise<any[]> => {
+      const byUserId = await supabase
+        .from(tableName)
+        .select('*')
+        .eq('user_id', userId)
+        .limit(150);
+      if (!byUserId.error && Array.isArray(byUserId.data)) {
+        return byUserId.data;
+      }
 
-  const getFilteredCharacters = useMemo(() => {
-    let list = [...characters];
+      const byIdUser = await supabase
+        .from(tableName)
+        .select('*')
+        .eq('id_user', userId)
+        .limit(150);
+      if (!byIdUser.error && Array.isArray(byIdUser.data)) {
+        return byIdUser.data;
+      }
 
-    list = list.filter((c) => {
-      const cat = getItemCategory(c);
-      if (cat === "Licencia") {
-        const nameUpper = String(c.name || "").trim().toUpperCase();
-        if (/^LICENCIA\s*#[0-9A-F-]{10,}$/i.test(nameUpper) && !(c as any).has_real_seed) {
-          return false;
+      return [];
+    },
+    []
+  );
+
+  const loadInventoryData = useCallback(async () => {
+    if (isFetchingRef.current) return;
+    isFetchingRef.current = true;
+    if (mountedRef.current) setIsLoading(true);
+
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const user = session?.user;
+      if (!user) {
+        if (mountedRef.current) setItems([]);
+        return;
+      }
+
+      const fleetsRows = await fetchUserRowsByOwner('fleets', user.id);
+      if (mountedRef.current) setFleetCount(fleetsRows.length);
+
+      const results = await Promise.allSettled(
+        CATEGORY_SOURCES.map(async (src) => {
+          const userRows = await fetchUserRowsByOwner(src.userTable, user.id);
+          if (userRows.length === 0) return [] as InventoryAssetRecord[];
+
+          let seedRows: any[] = [];
+          if (src.seedTable) {
+            const seedRes = await supabase.from(src.seedTable).select('*').limit(300);
+            if (!seedRes.error && Array.isArray(seedRes.data)) {
+              seedRows = seedRes.data;
+            }
+          }
+
+          const seedMap = new Map<string, any>();
+          seedRows.forEach((s: any) => {
+            [
+              s.id,
+              s.ship_id,
+              s.id_ship,
+              s.structure_id,
+              s.defense_id,
+              s.astrobot_id,
+              s.technology_id,
+              s.blueprint_id,
+              s.badge_id,
+              s.license_id,
+              s.tool_id,
+              s.consumable_id,
+            ].forEach((k) => {
+              if (k !== undefined && k !== null && String(k).trim() !== '') {
+                seedMap.set(String(k).trim(), s);
+              }
+            });
+          });
+
+          const list: InventoryAssetRecord[] = [];
+          userRows.forEach((row: any, idx: number) => {
+            let fkVal: string | null = null;
+            for (const col of src.fkCols) {
+              if (row[col] !== undefined && row[col] !== null && String(row[col]).trim() !== '') {
+                fkVal = String(row[col]).trim();
+                break;
+              }
+            }
+            const seed = (fkVal && seedMap.get(fkVal)) || seedMap.get(String(row.id)) || {};
+
+            let realName = row.custom_name || row.name_ship || row.ship_name || row.name;
+            for (const col of src.nameCols) {
+              if (seed[col]) {
+                realName = seed[col];
+                break;
+              }
+            }
+            if (!realName) {
+              realName = `${src.category} #${fkVal || row.id || idx + 1}`;
+            }
+
+            const rawImg =
+              row.image_url ||
+              row.avatar_url ||
+              row.image ||
+              seed.image_url ||
+              seed.avatar_url ||
+              seed.image;
+            const resolvedImg = safeAssetImage(rawImg);
+
+            const rar = normalizeRarity(row.rarity || seed.rarity);
+            const qty = Math.max(1, toNum(row.quantity, row.count, row.amount, 1));
+            const usedRaw = Boolean(
+              row.is_equipped ?? row.equipped ?? row.in_use ?? row.on_air ?? false
+            );
+
+            const cargo = toNum(
+              row.cargo,
+              row.cargo_capacity,
+              row.storage_capacity,
+              row.capacity,
+              seed.cargo,
+              seed.cargo_capacity,
+              seed.storage_capacity,
+              seed.capacity
+            );
+            const power = toNum(
+              row.combat_power,
+              row.power_score,
+              row.power,
+              seed.combat_power,
+              seed.power_score,
+              seed.power
+            );
+            const attack = toNum(
+              row.attack,
+              row.attack_standard,
+              seed.attack,
+              seed.attack_standard
+            );
+            const laserAttack = toNum(
+              row.laser_attack,
+              row.attack_laser,
+              seed.laser_attack,
+              seed.attack_laser
+            );
+            const plasmaAttack = toNum(
+              row.plasma_attack,
+              row.attack_plasma,
+              seed.plasma_attack,
+              seed.attack_plasma
+            );
+            const ionAttack = toNum(
+              row.ion_attack,
+              row.attack_ionic,
+              seed.ion_attack,
+              seed.attack_ionic
+            );
+            const gravitonAttack = toNum(
+              row.graviton_attack,
+              row.attack_graviton,
+              seed.graviton_attack,
+              seed.attack_graviton
+            );
+            const health = toNum(
+              row.health,
+              row.max_health,
+              row.hp,
+              seed.health,
+              seed.max_health,
+              seed.hp
+            );
+            const shield = toNum(row.shield, seed.shield);
+            const defense = toNum(row.defense, seed.defense);
+            const speed = toNum(row.speed, seed.speed);
+            const skills = parseSkillsList(row.skills ?? seed.skills);
+
+            list.push({
+              id: `${src.userTable}-${String(row.id ?? idx)}`,
+              sourceTable: src.userTable,
+              category: src.category,
+              name: String(realName).toUpperCase(),
+              rarityLabel: rar.label,
+              rarityClass: rar.kind,
+              quantity: qty,
+              level: Math.max(1, toNum(row.current_level, row.level, 1)),
+              inUse: usedRaw,
+              description: String(
+                row.description ||
+                  seed.description ||
+                  `Activo de ${src.userTable} en el hangar.`
+              ),
+              imageUrl: resolvedImg,
+              cargo,
+              power,
+              attack,
+              laserAttack,
+              plasmaAttack,
+              ionAttack,
+              gravitonAttack,
+              health,
+              shield,
+              defense,
+              speed,
+              skills,
+            });
+          });
+
+          return list;
+        })
+      );
+
+      const merged: InventoryAssetRecord[] = [];
+      for (const res of results) {
+        if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+          merged.push(...res.value);
         }
+      }
+
+      if (mountedRef.current) {
+        setItems(merged);
+        setAssetsPowerTotal(
+          merged.reduce((acc, it) => acc + Math.max(0, it.power) * Math.max(1, it.quantity), 0)
+        );
+      }
+    } catch (err) {
+      console.error('[INVENTORY_VIEW] Error al cargar inventario:', err);
+      notifyRef.current?.('⛔ ERROR AL SINCRONIZAR INVENTARIO');
+    } finally {
+      isFetchingRef.current = false;
+      if (mountedRef.current) setIsLoading(false);
+    }
+  }, [fetchUserRowsByOwner]);
+
+  useEffect(() => {
+    loadInventoryData();
+  }, [loadInventoryData]);
+
+  const toggleSelectItem = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((itemId) => itemId !== id) : [...prev, id]
+    );
+  };
+
+  const selectedTotals = useMemo(() => {
+    const safeItems = Array.isArray(items) ? items : [];
+    const safeSelectedIds = Array.isArray(selectedIds) ? selectedIds : [];
+    const selected = safeItems.filter((it) => safeSelectedIds.includes(it.id));
+    return selected.reduce(
+      (acc, it) => {
+        const mult = Math.max(1, toNum(it.quantity, 1));
+        return {
+          count: acc.count + mult,
+          cargo: acc.cargo + toNum(it.cargo) * mult,
+          power: acc.power + toNum(it.power) * mult,
+          attack: acc.attack + toNum(it.attack) * mult,
+          laserAttack: acc.laserAttack + toNum(it.laserAttack) * mult,
+          plasmaAttack: acc.plasmaAttack + toNum(it.plasmaAttack) * mult,
+          ionAttack: acc.ionAttack + toNum(it.ionAttack) * mult,
+          gravitonAttack: acc.gravitonAttack + toNum(it.gravitonAttack) * mult,
+          health: acc.health + toNum(it.health) * mult,
+          shield: acc.shield + toNum(it.shield) * mult,
+          defense: acc.defense + toNum(it.defense) * mult,
+          speed: acc.speed + toNum(it.speed) * mult,
+        };
+      },
+      {
+        count: 0,
+        cargo: 0,
+        power: 0,
+        attack: 0,
+        laserAttack: 0,
+        plasmaAttack: 0,
+        ionAttack: 0,
+        gravitonAttack: 0,
+        health: 0,
+        shield: 0,
+        defense: 0,
+        speed: 0,
+      }
+    );
+  }, [items, selectedIds]);
+
+  const categoryCounts = useMemo(() => {
+    const safeItems = Array.isArray(items) ? items : [];
+    const counts: Record<InventoryCategoryKey, number> = {
+      ALL: safeItems.length + fleetCount,
+      FLEETS: fleetCount,
+      SHIPS: 0,
+      STRUCTURES: 0,
+      DEFENSES: 0,
+      ASTROBOTS: 0,
+      TECHNOLOGIES: 0,
+      BLUEPRINTS: 0,
+      BADGES: 0,
+      LICENSES: 0,
+      TOOLS: 0,
+      CONSUMIBLES: 0,
+      QMPS: 0,
+      MATERIALICERS: 0,
+      BAGS: 0,
+      REPAIR_KITS: 0,
+    };
+    for (const item of safeItems) {
+      counts[item.category] = (counts[item.category] || 0) + 1;
+    }
+    return counts;
+  }, [items, fleetCount]);
+
+  const filteredItems = useMemo(() => {
+    const safeItems = Array.isArray(items) ? items : [];
+    const q = searchQuery.trim().toLowerCase();
+    return safeItems.filter((item) => {
+      if (selectedCategory !== 'ALL' && item.category !== selectedCategory) return false;
+      if (rarityFilter !== 'ALL' && item.rarityClass !== rarityFilter) return false;
+      if (hideInUse && item.inUse) return false;
+      if (sortOrStateFilter === 'IN_USE' && !item.inUse) return false;
+      if (
+        q &&
+        !String(item.name || '').toLowerCase().includes(q) &&
+        !String(item.category || '').toLowerCase().includes(q)
+      ) {
+        return false;
       }
       return true;
     });
+  }, [items, selectedCategory, rarityFilter, hideInUse, sortOrStateFilter, searchQuery]);
 
-    if (modsEnabled) {
-      list = list.filter((c) => c.is_in_flight);
+  const sortedItems = useMemo(() => {
+    if (sortOrStateFilter === 'HIGH_QTY') {
+      return [...filteredItems].sort((a, b) => toNum(b.quantity) - toNum(a.quantity));
     }
+    return filteredItems;
+  }, [filteredItems, sortOrStateFilter]);
 
-    if (activeSidebarCategory === "Favorites") {
-      list = list.filter((c) => c.favorite);
-    } else if (activeSidebarCategory !== "All") {
-      list = list.filter((c) => matchInventoryCategory(c, activeSidebarCategory));
-    }
-
-    if (filterDropdown1 !== "ALL CLASES") {
-      const cls = filterDropdown1.replace("CLASES: ", "").trim().toUpperCase();
-      list = list.filter((c) => c.rarity && c.rarity.trim().toUpperCase() === cls);
-    }
-
-    if (filterDropdown2 !== "TODOS LOS FILTROS") {
-      const fac = filterDropdown2.replace("FACCIÓN: ", "").trim().toUpperCase();
-      list = list.filter((c) => c.faction && c.faction.trim().toUpperCase() === fac);
-    }
-
-    if (searchQuery.trim() !== "") {
-      const query = searchQuery.toLowerCase().trim();
-      list = list.filter(
-        (c) =>
-          c.name.toLowerCase().includes(query) ||
-          (c.fullname && c.fullname.toLowerCase().includes(query)) ||
-          (c.category && c.category.toLowerCase().includes(query)) ||
-          (c.faction && c.faction.toLowerCase().includes(query))
-      );
-    }
-
-    return list;
-  }, [characters, activeSidebarCategory, filterDropdown1, filterDropdown2, searchQuery, modsEnabled]);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [activeSidebarCategory, filterDropdown1, filterDropdown2, searchQuery, modsEnabled]);
-
-  const totalUnitsCount = useMemo(
-    () => getFilteredCharacters.reduce((acc, item) => acc + (item.quantity || 1), 0),
-    [getFilteredCharacters]
+  const totalPages = Math.max(1, Math.ceil(sortedItems.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIdx = (safePage - 1) * PAGE_SIZE;
+  const pageItems = useMemo(
+    () => sortedItems.slice(startIdx, startIdx + PAGE_SIZE),
+    [sortedItems, startIdx]
   );
 
-  const stackedCharacters = useMemo(() => {
-    return stackAssets(getFilteredCharacters, getItemCategory);
-  }, [getFilteredCharacters]);
-
-  const totalPages = Math.ceil(stackedCharacters.length / ITEMS_PER_PAGE) || 1;
-  const paginatedCharacters = useMemo(() => {
-    const start = (currentPage - 1) * ITEMS_PER_PAGE;
-    return stackedCharacters.slice(start, start + ITEMS_PER_PAGE);
-  }, [stackedCharacters, currentPage]);
-
-  const handleToggleFavorite = (char: InventoryItem, e: React.MouseEvent) => {
-    e.stopPropagation();
-    triggerNotification(!char.favorite ? "⭐ INDEXADO A SECTOR DE ACCESO PRIORITARIO" : "⭐ ELIMINADO DE FAVORITOS", e);
-    toggleFav(char.id);
-  };
-
-  const subSections = [
-    { key: "All", labelKey: "inventory.categories.all", fallbackLabel: "TODOS LOS ACTIVOS", locked: false },
-    { key: "Fleets", labelKey: "inventory.categories.fleets", fallbackLabel: "FLEETS (FLOTAS)", locked: false },
-    { key: "Spaceships", labelKey: "inventory.categories.spaceships", fallbackLabel: "SPACESHIPS (NAVES)", locked: false },
-    { key: "Structures", labelKey: "inventory.categories.structures", fallbackLabel: "STRUCTURES (ESTRUCTURAS)", locked: false },
-    { key: "Defense", labelKey: "inventory.categories.defense", fallbackLabel: "DEFENSE (DEFENSA)", locked: false },
-    { key: "Astrobots", labelKey: "inventory.categories.astrobots", fallbackLabel: "ASTROBOTS", locked: false },
-    { key: "Tecnology", labelKey: "inventory.categories.technology", fallbackLabel: "TECHNOLOGIES", locked: false },
-    { key: "Blueprints", labelKey: "inventory.categories.blueprints", fallbackLabel: "BLUEPRINTS", locked: false },
-    { key: "Badges", labelKey: "inventory.categories.badges", fallbackLabel: "BADGES", locked: false },
-    { key: "Licencia", labelKey: "inventory.categories.license", fallbackLabel: "LICENCIA", locked: false },
-    { key: "Tools", labelKey: "inventory.categories.tools", fallbackLabel: "TOOLS (HERRAMIENTAS)", locked: false },
-    { key: "Consumibles", labelKey: "inventory.categories.consumables", fallbackLabel: "CONSUMIBLES", locked: false },
-  ];
+  const inspectedSkills = useMemo(
+    () => (Array.isArray(inspectedItem?.skills) ? inspectedItem.skills : []),
+    [inspectedItem]
+  );
 
   return (
-    <div className="w-full h-[calc(100dvh-var(--header-height,2.75rem))] grid grid-cols-12 gap-2 p-2 sm:p-3 overflow-hidden select-none font-mono text-white">
-      
-      {/* ── 1. COLUMNA IZQUIERDA: SIDEBAR TÁCTICO ── */}
-      <div className="col-span-3 hud-panel hud-corners flex flex-col justify-between p-2 h-full overflow-hidden min-h-0 bg-[#05080c]/90 border border-cyan-500/30 rounded-xl shadow-xl">
-        
-        <div className="shrink-0 mb-1 border-b border-cyan-500/20 pb-1.5">
-          <button
-            onClick={onBack}
-            className="text-xs font-mono font-bold text-cyan-400 hover:text-white flex items-center gap-1 mb-2 cursor-pointer transition-colors"
-          >
-            <ChevronLeft className="w-3.5 h-3.5" />
-            <span>{t('inventory.title', 'INVENTARIO')}</span>
-          </button>
-
-          <div className="text-[9px] sm:text-[10px] font-mono text-zinc-400 bg-black/60 border border-cyan-900/50 rounded px-2 py-1 flex items-center justify-between">
-            <span className="uppercase">{t('inventory.galactic_power', 'PODER GALÁCTICO')}:</span>
-            <span className="text-emerald-400 font-black">{(playerPower ?? 0).toLocaleString()} POW</span>
-          </div>
-        </div>
-
-        <div className="flex-1 min-h-0 flex flex-col gap-1 overflow-y-auto no-scrollbar py-1 pr-0.5">
-          {subSections.map(({ key, labelKey, fallbackLabel, locked }) => {
-            const isActive = activeSidebarCategory === key;
-            const label = t(labelKey, fallbackLabel);
-            return (
-              <button
-                key={key}
-                data-tutorial-id={key === 'Tools' ? 'gd-tut-inv-tools' : undefined}
-                onClick={() => {
-                  if (!locked) {
-                    setActiveSidebarCategory(key);
-                    playSfx("laser_success");
-                    // GD Tutorial Fase 1: avanzar al pulsar TOOLS
-                    if (key === 'Tools') {
-                      const tut = useTutorialStore.getState();
-                      if (tut.isActive && tut.currentStep === 1 && !tut.isAdvancing) {
-                        tut.completeCurrentStep(1);
-                      }
-                    }
-                  } else {
-                    triggerNotification(`🔒 ${label}: PRÓXIMAMENTE`);
-                  }
-                }}
-                className={`w-full text-left px-2 sm:px-2.5 py-1.5 rounded text-[9.5px] sm:text-xs font-mono tracking-wider uppercase transition-all flex items-center justify-between cursor-pointer ${
-                  isActive
-                    ? "bg-cyan-500/20 border-l-2 border-cyan-400 text-cyan-300 font-bold shadow-[0_0_10px_rgba(6,182,212,0.3)]"
-                    : locked
-                      ? "bg-[#0a0f13]/40 border-l-2 border-transparent text-zinc-600 cursor-default"
-                      : "bg-black/40 hover:bg-cyan-950/30 text-cyan-200/60 hover:text-cyan-300 border-l-2 border-transparent"
-                }`}
-              >
-                <span className="truncate">{label}</span>
-                {locked && <Lock className="w-3 h-3 text-zinc-600 shrink-0" />}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="shrink-0 border-t border-cyan-500/20 pt-1.5 text-[9.5px] text-cyan-400/80 font-mono tracking-wider uppercase truncate">
-          STACKS: {getFilteredCharacters.length} • UNIDADES: {totalUnitsCount.toLocaleString()}
-        </div>
-      </div>
-
-      {/* ── 2. COLUMNA DERECHA: GRILLA DE ACTIVOS Y PAGINACIÓN ── */}
-      <div className="col-span-9 hud-panel hud-corners flex flex-col h-full min-h-0 p-2 overflow-hidden bg-[#05080c]/80 border border-cyan-500/30 rounded-xl shadow-xl">
-        
-        {/* Cabecera y Filtros */}
-        <div className="flex items-center justify-between gap-1.5 sm:gap-2 mb-2 pb-1.5 border-b border-cyan-500/20 text-xs shrink-0 flex-wrap sm:flex-nowrap">
-          <div className="flex items-center gap-1.5">
-            <div className="relative">
-              <button
-                onClick={() => { setShowFilter1Modal(!showFilter1Modal); setShowFilter2Modal(false); }}
-                className="px-2 py-1 bg-[#0b212f]/80 border border-cyan-400/80 rounded text-[8px] sm:text-[9px] font-mono tracking-wider text-white uppercase flex items-center justify-between gap-1 cursor-pointer select-none transition-colors hover:bg-cyan-950/60 shadow-[inset_0_1px_4px_rgba(34,211,238,0.25)] min-w-[95px] sm:min-w-[115px]"
-              >
-                <span className="truncate">{filterDropdown1}</span>
-                <ChevronDown className="w-3 h-3 text-cyan-400 stroke-[3] shrink-0" />
-              </button>
-              <AnimatePresence>
-                {showFilter1Modal && (
-                  <motion.div initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 5 }}
-                    className="absolute left-0 mt-1 w-40 bg-[#04080b] border-2 border-cyan-500/40 rounded-xl shadow-2xl z-50 p-1 divide-y divide-cyan-950"
-                  >
-                    {["ALL CLASES", "CLASES: COMMON", "CLASES: UNCOMMON", "CLASES: RARE", "CLASES: EPIC", "CLASES: LEGENDARY"].map((opt) => (
-                      <button key={opt} onClick={() => { setFilterDropdown1(opt); setShowFilter1Modal(false); playSfx("laser_success"); }}
-                        className="w-full text-left px-2 py-1 text-[8px] font-mono uppercase tracking-wider text-cyan-300 hover:bg-cyan-950/50 hover:text-white transition-colors cursor-pointer"
-                      >{opt}</button>
-                    ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-
-            <div className="relative">
-              <button
-                onClick={() => { setShowFilter2Modal(!showFilter2Modal); setShowFilter1Modal(false); }}
-                className="px-2 py-1 bg-[#0b212f]/80 border border-cyan-400/80 rounded text-[8px] sm:text-[9px] font-mono tracking-wider text-white uppercase flex items-center justify-between gap-1 cursor-pointer select-none transition-colors hover:bg-cyan-950/60 shadow-[inset_0_1px_4px_rgba(34,211,238,0.25)] min-w-[95px] sm:min-w-[115px]"
-              >
-                <span className="truncate">{filterDropdown2}</span>
-                <ChevronDown className="w-3 h-3 text-cyan-400 stroke-[3] shrink-0" />
-              </button>
-              <AnimatePresence>
-                {showFilter2Modal && (
-                  <motion.div initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 5 }}
-                    className="absolute left-0 mt-1 w-40 bg-[#04080b] border-2 border-cyan-500/40 rounded-xl shadow-2xl z-50 p-1"
-                  >
-                    {["TODOS LOS FILTROS", "FACCIÓN: NOVA", "FACCIÓN: GD I", "FACCIÓN: OSIRIS", "FACCIÓN: MYTON", "FACCIÓN: ALACRAN", "FACCIÓN: ZEPPELIN"].map((opt) => (
-                      <button key={opt} onClick={() => { setFilterDropdown2(opt); setShowFilter2Modal(false); playSfx("laser_success"); }}
-                        className="w-full text-left px-2 py-1 text-[8px] font-mono uppercase tracking-wider text-cyan-300 hover:bg-cyan-950/50 hover:text-white transition-colors border-b border-cyan-900/40 last:border-0 cursor-pointer"
-                      >{opt}</button>
-                    ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-
+    <div className="w-full h-full max-h-full font-mono text-left select-none text-white flex flex-col min-h-0 overflow-y-auto custom-scrollbar p-1.5 sm:p-2.5 gap-2">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 flex-1 min-h-0 items-stretch">
+        <aside className="lg:col-span-3 bg-[#050c14]/95 border border-cyan-500/30 rounded-lg p-3 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between border-b border-cyan-500/20 pb-1.5">
+            <span className="text-[9.5px] font-black tracking-[0.22em] text-cyan-300 uppercase">
+              INVENTARIO
+            </span>
             <button
-              onClick={() => { setModsEnabled(!modsEnabled); triggerNotification(modsEnabled ? "🔴 FILTRO APAGADO" : "🟢 MOSTRANDO FLOTAS EN VUELO"); }}
-              className="flex items-center gap-1 hover:opacity-90 select-none cursor-pointer px-1.5 py-0.5"
+              type="button"
+              onClick={() => {
+                playSfx(660);
+                loadInventoryData();
+              }}
+              className="p-1 rounded bg-[#04080e] border border-cyan-500/30 text-cyan-300 hover:border-cyan-300 cursor-pointer transition-colors"
+              title="Actualizar inventario"
             >
-              <div className={`w-3.5 h-3.5 border rounded flex items-center justify-center bg-black ${modsEnabled ? 'border-red-500' : 'border-cyan-500'}`}>
-                {modsEnabled && <div className="w-1.5 h-1.5 bg-red-500 shadow-[0_0_8px_#ef4444]" />}
-              </div>
-              <span className={`text-[8px] font-mono tracking-wider uppercase ${modsEnabled ? 'text-red-400 font-bold' : 'text-zinc-400'}`}>
-                {t('inventory.in_flight_filter', 'FLOTAS EN VUELO')}
-              </span>
+              <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
             </button>
           </div>
 
-          <div className="relative w-36 sm:w-48 ml-auto">
-            <Search className="absolute left-2 top-2 w-3 h-3 text-cyan-500 pointer-events-none" />
-            <input
-              type="text"
-              placeholder={t('inventory.search_placeholder', 'BUSCAR ACTIVO...')}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full h-7 text-xs bg-black/60 border border-cyan-500/30 pl-6 pr-2 rounded font-mono text-cyan-100 placeholder-zinc-500 focus:outline-none focus:border-cyan-400 uppercase"
-            />
+          <div className="bg-[#071521] border border-cyan-500/35 rounded-lg px-3 py-2">
+            <div className="text-[7.5px] tracking-[0.18em] text-cyan-300/75 uppercase">
+              PODER DE ACTIVOS
+            </div>
+            <div className="text-base font-black text-cyan-300 tracking-wider mt-0.5">
+              {assetsPowerTotal.toLocaleString()}
+            </div>
           </div>
-        </div>
 
-        {activeSidebarCategory === "Fleets" ? (
-          <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
-            <FleetManager characters={characters as any} triggerNotification={triggerNotification} />
-          </div>
-        ) : (
-          <div className="flex-1 min-h-0 flex flex-col justify-between">
-            {/* Grilla de Activos Apilados */}
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1.5 p-1.5 grid grid-cols-5 gap-2 sm:gap-2.5 content-start no-scrollbar">
-              {isLoading ? (
-                <div className="col-span-5 flex flex-col items-center justify-center h-full gap-2 text-cyan-500 py-12">
-                  <div className="w-7 h-7 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin" />
-                  <span className="text-[9px] font-mono tracking-widest uppercase animate-pulse">{t('inventory.loading', 'CARGANDO ALMACÉN...')}</span>
-                </div>
-              ) : paginatedCharacters.length === 0 ? (
-                <div className="col-span-5 flex items-center justify-center h-full text-zinc-500 text-[9px] font-mono uppercase tracking-widest py-12">
-                  {loadError ? (
-                    <span className="text-red-500 font-bold">{loadError}</span>
-                  ) : (
-                    modsEnabled ? t('inventory.empty_no_flight', 'NO HAY FLOTAS EN VUELO') : t('inventory.empty_no_assets', 'SIN ACTIVOS EN ESTA CATEGORÍA')
-                  )}
-                </div>
+          <nav className="flex-1 flex flex-col gap-1 overflow-y-auto pr-0.5 custom-scrollbar">
+            {SIDEBAR_CATEGORIES.map((cat) => {
+              const active = selectedCategory === cat.key;
+              return (
+                <button
+                  key={cat.key}
+                  type="button"
+                  onClick={() => {
+                    playSfx(660);
+                    setSelectedCategory(cat.key);
+                    setCurrentPage(1);
+                  }}
+                  className={`w-full px-2.5 py-1.5 rounded text-[8.5px] font-bold tracking-wider uppercase flex items-center justify-between cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[#0b2333] border border-cyan-400/70 text-cyan-200'
+                      : 'bg-transparent border border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-[#07111a]/70'
+                  }`}
+                >
+                  <span className="truncate">{cat.label}</span>
+                  <span className={active ? 'text-cyan-300 font-black' : 'text-zinc-500'}>
+                    {categoryCounts[cat.key] ?? 0}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        <section className="lg:col-span-9 bg-[#050c14]/95 border border-cyan-500/30 rounded-lg p-3 flex flex-col justify-between gap-2.5 min-h-[460px]">
+          <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-cyan-500/20 pb-2">
+            <select
+              value={rarityFilter}
+              onChange={(e) => {
+                setRarityFilter(e.target.value as any);
+                setCurrentPage(1);
+              }}
+              className="bg-[#04080e] border border-cyan-500/30 rounded px-2.5 py-1.5 text-[8px] font-bold text-zinc-200 uppercase outline-none focus:border-cyan-400 cursor-pointer"
+            >
+              <option value="ALL">TODAS LAS CLASES</option>
+              <option value="EXCLUSIVE">EXCLUSIVO</option>
+              <option value="STANDARD">ESTÁNDAR</option>
+            </select>
+
+            <select
+              value={sortOrStateFilter}
+              onChange={(e) => {
+                setSortOrStateFilter(e.target.value as any);
+                setCurrentPage(1);
+              }}
+              className="bg-[#04080e] border border-cyan-500/30 rounded px-2.5 py-1.5 text-[8px] font-bold text-zinc-200 uppercase outline-none focus:border-cyan-400 cursor-pointer"
+            >
+              <option value="ALL">TODOS LOS FILTROS</option>
+              <option value="IN_USE">SOLO EN USO</option>
+              <option value="HIGH_QTY">MAYOR CANTIDAD</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={() => {
+                setHideInUse((prev) => !prev);
+                setCurrentPage(1);
+              }}
+              className="flex items-center gap-1.5 px-2 py-1 text-[8px] text-zinc-300 hover:text-white cursor-pointer"
+            >
+              {hideInUse ? (
+                <CheckSquare className="w-3.5 h-3.5 text-cyan-400" />
               ) : (
-                paginatedCharacters.map((stack, sIdx) => {
-                  const char = stack.representative;
-                  const uniqueKey = stack.stackKey;
-                  const isSelected = selectedChar?.id === char.id;
-                  const power = (char as any).power || char.power_score || (char as any).combat_power || (char as any).galactic_power || undefined;
-                  const charWithTotal = { ...char, quantity: stack.totalQuantity };
-                  return (
-                    <div
-                      key={uniqueKey}
-                      data-tutorial-id={sIdx === 0 ? "gd-tut-inv-first-card" : undefined}
-                      className="h-full"
-                    >
-                      <AssetCard
-                        isSelected={isSelected}
-                        onClick={() => { playSfx(char.sound); setSelectedChar(charWithTotal); }}
-                        asset={{
-                          id: char.id,
-                          name: char.name,
-                          image: normalizeStorageUrl(
-                            (char as any).image_url ||
-                            (char as any).image ||
-                            (char as any).icon_url ||
-                            (char as any).img_url ||
-                            char.avatar_url
-                          ) || resolveImageUrl(char.avatar_url || (char as any).image_url),
-                          rarity: (char.rarity?.toUpperCase() || 'COMMON') as any,
-                          quantity: stack.totalQuantity,
-                          category: getItemCategory(char),
-                          power,
-                          isInFlight: char.is_in_flight,
-                          unlocked: char.unlocked,
-                          level: char.level,
-                          favorite: char.favorite,
-                        }}
-                      />
-                    </div>
-                  );
-                })
+                <Square className="w-3.5 h-3.5 text-zinc-500" />
               )}
+              <span>Ocultar en uso</span>
+            </button>
+
+            <div className="relative flex-1 min-w-[160px]">
+              <Search className="w-3 h-3 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="BUSCAR ACTIVO..."
+                className="w-full bg-[#04080e] border border-cyan-500/30 focus:border-cyan-400 rounded py-1.5 pl-7 pr-2.5 text-[8px] text-white placeholder-zinc-500 uppercase outline-none transition-colors"
+              />
             </div>
 
-            {/* Paginador Táctico Inferior */}
-            {totalPages > 1 && (
-              <div className="shrink-0 flex items-center justify-between pt-2 pb-1 border-t border-cyan-500/20 text-[9px] sm:text-[10px] text-cyan-400 font-mono">
-                <span>
-                  {t('inventory.showing', 'MOSTRANDO')} {(currentPage - 1) * ITEMS_PER_PAGE + 1} - {Math.min(currentPage * ITEMS_PER_PAGE, stackedCharacters.length)} / {stackedCharacters.length}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    disabled={currentPage === 1}
-                    onClick={() => { setCurrentPage(p => Math.max(1, p - 1)); playSfx("laser_success"); }}
-                    className="px-2.5 py-1 bg-black/60 hover:bg-cyan-950/60 disabled:opacity-30 disabled:hover:bg-black/60 border border-cyan-500/40 rounded flex items-center gap-1 text-cyan-300 transition-colors cursor-pointer"
-                  >
-                    <ChevronLeft className="w-3 h-3" /> {t('inventory.prev', 'ANT')}
-                  </button>
-                  <span className="font-bold text-white px-1">
-                    {currentPage} / {totalPages}
-                  </span>
-                  <button
-                    disabled={currentPage >= totalPages}
-                    onClick={() => { setCurrentPage(p => Math.min(totalPages, p + 1)); playSfx("laser_success"); }}
-                    className="px-2.5 py-1 bg-black/60 hover:bg-cyan-950/60 disabled:opacity-30 disabled:hover:bg-black/60 border border-cyan-500/40 rounded flex items-center gap-1 text-cyan-300 transition-colors cursor-pointer"
-                  >
-                    {t('inventory.next', 'SIG')} <ChevronRight className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-            )}
+            <div className="flex items-center gap-1 bg-[#04080e] border border-cyan-500/25 rounded p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                className={`p-1 rounded cursor-pointer transition-colors ${
+                  viewMode === 'grid'
+                    ? 'bg-emerald-500/25 text-emerald-300'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+                title="Vista cuadrícula"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                className={`p-1 rounded cursor-pointer transition-colors ${
+                  viewMode === 'list'
+                    ? 'bg-cyan-500/25 text-cyan-300'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+                title="Vista lista"
+              >
+                <List className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
-        )}
+
+          {selectedIds.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="shrink-0 bg-gradient-to-r from-[#071a29] via-[#061522] to-[#081c2c] border border-cyan-400/60 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[8.5px]"
+            >
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-black text-cyan-200 uppercase flex items-center gap-1">
+                  <Sparkles className="w-3 h-3 text-cyan-300" />
+                  SELECCIONADOS: {selectedTotals.count}
+                </span>
+                <span className="text-amber-300 font-bold">
+                  CARGA TOTAL: {selectedTotals.cargo.toLocaleString()} U
+                </span>
+                <span className="text-cyan-300 font-bold">
+                  PWR: {selectedTotals.power.toLocaleString()}
+                </span>
+                <span className="text-zinc-200">
+                  ATK: {selectedTotals.attack.toLocaleString()} • LÁSER:{' '}
+                  {selectedTotals.laserAttack.toLocaleString()} • PLASMA:{' '}
+                  {selectedTotals.plasmaAttack.toLocaleString()} • IÓN:{' '}
+                  {selectedTotals.ionAttack.toLocaleString()} • GRAV:{' '}
+                  {selectedTotals.gravitonAttack.toLocaleString()}
+                </span>
+                <span className="text-emerald-300">
+                  HP: {selectedTotals.health.toLocaleString()} • SHD:{' '}
+                  {selectedTotals.shield.toLocaleString()} • DEF:{' '}
+                  {selectedTotals.defense.toLocaleString()} • VEL:{' '}
+                  {selectedTotals.speed.toLocaleString()}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="px-2 py-0.5 rounded bg-black/60 border border-cyan-500/30 text-zinc-300 hover:text-white text-[7.5px] font-bold uppercase cursor-pointer"
+              >
+                LIMPIAR
+              </button>
+            </motion.div>
+          )}
+
+          {isLoading ? (
+            <div className="flex-1 flex items-center justify-center bg-[#04080e]/70 border border-cyan-500/20 rounded-lg p-8 text-[9px] text-cyan-300 uppercase tracking-widest">
+              SINCRONIZANDO INVENTARIO...
+            </div>
+          ) : pageItems.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center bg-[#04080e]/70 border border-cyan-500/20 rounded-lg p-8 text-[9px] text-zinc-500 uppercase tracking-widest">
+              NO HAY ACTIVOS REGISTRADOS EN ESTA CATEGORÍA
+            </div>
+          ) : viewMode === 'grid' ? (
+            <div className="flex-1 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-2.5 content-start overflow-y-auto p-1.5 custom-scrollbar">
+              {pageItems.map((item, idx) => {
+                const isSelected = selectedIds.includes(item.id);
+                const rStyle = getRarityStyle(item.rarityClass);
+                return (
+                  <motion.div
+                    key={item.id}
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.16, delay: Math.min(idx * 0.01, 0.2) }}
+                    whileHover={{ y: -2, scale: 1.008 }}
+                    whileTap={{ scale: 0.99 }}
+                    onClick={() => {
+                      playSfx(660);
+                      setInspectedItem(item);
+                    }}
+                    className={`group relative overflow-hidden bg-gradient-to-b from-[#091624] via-[#060f19] to-[#04080e] border rounded-xl p-2 flex flex-col justify-between min-h-[146px] cursor-pointer transition-shadow duration-200 ${
+                      isSelected ? rStyle.selectedBorder : rStyle.border
+                    } ${rStyle.shadow}`}
+                  >
+                    <div
+                      className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${rStyle.glow} opacity-60 group-hover:opacity-100 transition-opacity`}
+                    />
+                    <div className="pointer-events-none absolute -inset-y-6 -left-24 w-10 rotate-20 bg-gradient-to-r from-transparent via-cyan-300/15 to-transparent group-hover:translate-x-[240px] transition-transform duration-500 ease-out" />
+
+                    <div className="relative z-10 flex items-center justify-between text-[7.5px] font-bold uppercase gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playSfx(660);
+                          toggleSelectItem(item.id);
+                        }}
+                        className={`w-4 h-4 rounded border flex items-center justify-center cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-cyan-400 border-cyan-300 text-[#04080e]'
+                            : 'bg-[#04080e]/90 border-cyan-500/40 text-zinc-400 hover:border-cyan-300'
+                        }`}
+                        title="Seleccionar para calcular totales"
+                      >
+                        {isSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                      </button>
+
+                      <span className="text-amber-300 font-black truncate flex items-center gap-0.5">
+                        <Package className="w-2.5 h-2.5 shrink-0" />
+                        {toNum(item.cargo).toLocaleString()}
+                      </span>
+
+                      <span className="px-1.5 py-0.2 rounded bg-black/75 border border-white/10 text-cyan-200 font-black shrink-0">
+                        x{toNum(item.quantity, 1)}
+                      </span>
+                    </div>
+
+                    <div className="relative z-10 my-auto py-1.5 flex items-center justify-center h-16 w-full">
+                      <div className="absolute inset-x-5 bottom-1 h-3 rounded-full bg-cyan-400/15 blur-md group-hover:bg-cyan-300/25 transition-colors" />
+                      <div
+                        style={CUTOUT_MASK_STYLE}
+                        className="relative z-10 h-14 w-full flex items-center justify-center"
+                      >
+                        <CachedImage
+                          src={item.imageUrl}
+                          fallbackSrc={FALLBACK_HOLOGRAM_SVG}
+                          alt={item.name}
+                          className="max-h-14 max-w-full object-contain mix-blend-screen contrast-125 group-hover:scale-105 transition-transform duration-200"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="relative z-10 space-y-0.5 pt-1 border-t border-white/10">
+                      <div className="text-[9px] font-black text-white uppercase truncate tracking-wide group-hover:text-cyan-200 transition-colors">
+                        {item.name}
+                      </div>
+                      <div className="flex items-center justify-between text-[7px] uppercase gap-1">
+                        <span className={`px-1.5 py-0.2 rounded border font-bold ${rStyle.badge}`}>
+                          {item.rarityLabel}
+                        </span>
+                        {item.inUse ? (
+                          <span className="text-emerald-300 font-black flex items-center gap-0.5">
+                            <Shield className="w-2.5 h-2.5" /> EN USO
+                          </span>
+                        ) : (
+                          <span className="text-zinc-500 font-bold">HANGAR</span>
+                        )}
+                      </div>
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col gap-1.5 overflow-y-auto p-1 custom-scrollbar">
+              {pageItems.map((item) => {
+                const isSelected = selectedIds.includes(item.id);
+                const rStyle = getRarityStyle(item.rarityClass);
+                return (
+                  <motion.div
+                    key={item.id}
+                    whileHover={{ x: 2 }}
+                    onClick={() => {
+                      playSfx(660);
+                      setInspectedItem(item);
+                    }}
+                    className={`bg-[#060f19] border rounded-lg px-3 py-2 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                      isSelected ? rStyle.selectedBorder : rStyle.border
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playSfx(660);
+                          toggleSelectItem(item.id);
+                        }}
+                        className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer ${
+                          isSelected
+                            ? 'bg-cyan-400 border-cyan-300 text-[#04080e]'
+                            : 'bg-[#04080e] border-cyan-500/40 text-zinc-400'
+                        }`}
+                      >
+                        {isSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                      </button>
+                      <div
+                        style={CUTOUT_MASK_STYLE}
+                        className="w-12 h-10 flex items-center justify-center shrink-0 p-0.5"
+                      >
+                        <CachedImage
+                          src={item.imageUrl}
+                          fallbackSrc={FALLBACK_HOLOGRAM_SVG}
+                          alt={item.name}
+                          className="max-h-full max-w-full object-contain mix-blend-screen contrast-125"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-black text-white uppercase truncate">
+                          {item.name}
+                        </div>
+                        <div className="text-[7.5px] text-zinc-400 uppercase">
+                          {item.category} • {item.rarityLabel} • CARGA:{' '}
+                          {toNum(item.cargo).toLocaleString()} U
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0 text-[8.5px]">
+                      <span className="text-cyan-300 font-black">x{toNum(item.quantity, 1)}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded border text-[7px] font-black uppercase ${
+                          item.inUse
+                            ? 'bg-emerald-950/70 border-emerald-400/60 text-emerald-300'
+                            : 'bg-[#04080e] border-cyan-500/25 text-zinc-400'
+                        }`}
+                      >
+                        {item.inUse ? 'EN USO' : 'DISPONIBLE'}
+                      </span>
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="shrink-0 pt-2 border-t border-cyan-500/20 flex items-center justify-between gap-2 text-[8px] text-zinc-400 uppercase">
+            <span>
+              MOSTRANDO {sortedItems.length === 0 ? 0 : startIdx + 1} -{' '}
+              {Math.min(startIdx + PAGE_SIZE, sortedItems.length)} / {sortedItems.length}
+            </span>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="p-1 rounded bg-[#04080e] border border-cyan-500/30 text-zinc-300 hover:text-white disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <span className="px-2 py-0.5 rounded bg-[#07111a] border border-cyan-500/25 text-white font-bold">
+                {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="p-1 rounded bg-[#04080e] border border-cyan-500/30 text-zinc-300 hover:text-white disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </section>
       </div>
 
-      {/* ── MODAL DETALLADO PRINCIPAL DEL ACTIVO ── */}
       <AnimatePresence>
-        {selectedChar && (
-          <div className="fixed inset-0 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-[9999]">
+        {inspectedItem && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-[#04080e]/85 backdrop-blur-sm"
+          >
             <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-xl max-h-[90dvh] flex flex-col bg-[#070b0f] border-2 border-cyan-400 rounded-2xl p-4 sm:p-5 relative overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.25)] text-left"
+              initial={{ scale: 0.96, y: 8 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.96, y: 8 }}
+              className="w-full max-w-lg max-h-[88dvh] overflow-y-auto custom-scrollbar bg-[#050c14] border border-cyan-400/60 rounded-xl p-4 text-white space-y-3 shadow-[0_0_30px_rgba(0,242,255,0.2)]"
             >
-              <div className="absolute inset-0 bg-[linear-gradient(rgba(34,211,238,0.015)_1px,transparent_1px),linear-gradient(90deg,rgba(34,211,238,0.015)_1px,transparent_1px)] bg-[size:18px_18px] pointer-events-none" />
-
-              <div className="shrink-0 flex justify-between items-start border-b border-cyan-950 pb-2 mb-3 relative z-10">
+              <div className="flex items-center justify-between border-b border-cyan-500/25 pb-2">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[7.5px] font-mono text-cyan-400 font-extrabold uppercase bg-cyan-950/80 px-2 py-0.5 rounded border border-cyan-800/40">
-                      {getItemCategory(selectedChar).toUpperCase()} ASSET
-                    </span>
-                    <span className="text-[7.5px] font-mono text-amber-300 font-black uppercase bg-amber-950/70 px-2 py-0.5 rounded border border-amber-500/40">
-                      STOCK: x{(selectedChar.quantity || 1).toLocaleString()}
-                    </span>
-                    <button onClick={(e) => handleToggleFavorite(selectedChar, e)} className="text-amber-400 hover:scale-110 transition-transform font-mono text-[9px] font-bold cursor-pointer">
-                      {selectedChar.favorite ? t('inventory.detail.favorited', '★ EN FAVORITOS') : t('inventory.detail.not_favorited', '☆ AÑADIR FAVORITO')}
-                    </button>
+                  <div className="text-[7.5px] text-cyan-400 uppercase">
+                    {inspectedItem.category} • {inspectedItem.rarityLabel} • NIVEL{' '}
+                    {toNum(inspectedItem.level, 1)}
                   </div>
-                  <h3 className="text-sm sm:text-base font-black text-white tracking-widest mt-1 uppercase">{selectedChar.name}</h3>
+                  <h3 className="text-xs font-black text-white uppercase mt-0.5">
+                    {inspectedItem.name}
+                  </h3>
                 </div>
-                <button onClick={() => setSelectedChar(null)} className="w-7 h-7 rounded-full bg-cyan-950 border border-cyan-800 text-cyan-400 hover:text-white font-bold cursor-pointer flex items-center justify-center">✕</button>
+                <button
+                  type="button"
+                  onClick={() => setInspectedItem(null)}
+                  className="p-1 rounded text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              {selectedChar.is_in_flight && (
-                <div className="shrink-0 p-2 bg-red-950/60 border border-red-500/80 rounded-xl flex items-center justify-between gap-2 text-red-300 text-[8.5px] mb-2 font-mono relative z-10">
-                  <div className="flex items-center gap-2">
-                    <Lock className="w-4 h-4 text-red-400 animate-pulse shrink-0" />
-                    <span className="font-bold uppercase tracking-wider">
-                      {t('inventory.detail.in_flight_warning', 'ACTIVO ACTUALMENTE EN MISIÓN')}
-                    </span>
-                  </div>
+              <div className="bg-[#04080e] border border-cyan-500/20 rounded-lg py-4 flex items-center justify-center h-28">
+                <div
+                  style={CUTOUT_MASK_STYLE}
+                  className="h-24 w-full flex items-center justify-center"
+                >
+                  <CachedImage
+                    src={inspectedItem.imageUrl}
+                    fallbackSrc={FALLBACK_HOLOGRAM_SVG}
+                    alt={inspectedItem.name}
+                    className="max-h-24 max-w-full object-contain mix-blend-screen contrast-125"
+                  />
                 </div>
-              )}
+              </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto pr-1 overscroll-contain">
-                {showSubModal === "fleet" ? (
-                  <div className="relative z-10 space-y-3">
-                    <h4 className="text-[10px] text-cyan-400 font-mono tracking-widest uppercase border-b border-cyan-900/50 pb-2">{t('inventory.detail.select_fleet', 'SELECCIONA FLOTA')}</h4>
-                    {fleets.length === 0 ? (
-                      <div className="text-[9px] text-zinc-500 font-mono uppercase py-8 text-center bg-black/40 rounded-xl border border-cyan-950">{t('inventory.detail.no_fleets', 'NO TIENES FLOTAS CREADAS')}</div>
-                    ) : (
-                      <Scroller overflow="x" withButtons className="pb-2" gapClass="gap-3">
-                        {fleets.map(f => (
-                          <div key={f.id} onClick={() => { triggerNotification(`🚢 ASIGNADO A FLOTA: ${f.name}`); setShowSubModal(null); }} className="min-w-[140px] bg-cyan-950/30 border border-cyan-900 rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer hover:bg-cyan-900/50 hover:border-cyan-400 transition-all text-center">
-                            <Layers className="w-7 h-7 text-cyan-400 mb-1.5" />
-                            <div className="text-[10px] font-bold text-white uppercase">{f.name || 'Flota Alpha'}</div>
-                            <div className="text-[8px] text-cyan-500 font-mono mt-0.5">POW: {f.total_power_score}</div>
-                          </div>
-                        ))}
-                      </Scroller>
-                    )}
+              <p className="text-[9px] text-zinc-300 leading-relaxed">
+                {inspectedItem.description}
+              </p>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[8.5px]">
+                <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">
+                  <span className="text-zinc-400 uppercase">CARGA</span>
+                  <span className="text-amber-300 font-black">
+                    {toNum(inspectedItem.cargo).toLocaleString()} U
+                  </span>
+                </div>
+                <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">
+                  <span className="text-zinc-400 uppercase">CANTIDAD</span>
+                  <span className="text-cyan-300 font-black">
+                    x{toNum(inspectedItem.quantity, 1)}
+                  </span>
+                </div>
+                <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">
+                  <span className="text-zinc-400 uppercase">PODER</span>
+                  <span className="text-cyan-200 font-bold">
+                    {toNum(inspectedItem.power).toLocaleString()}
+                  </span>
+                </div>
+                <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">
+                  <span className="text-zinc-400 uppercase">ATAQUE</span>
+                  <span className="text-white font-bold">
+                    {toNum(inspectedItem.attack).toLocaleString()}
+                  </span>
+                </div>
+                <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">
+                  <span className="text-zinc-400 uppercase">LÁSER</span>
+                  <span className="text-cyan-300 font-bold">
+                    {toNum(inspectedItem.laserAttack).toLocaleString()}
+                  </span>
+                </div>
+                <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">
+                  <span className="text-zinc-400 uppercase">PLASMA</span>
+                  <span className="text-amber-300 font-bold">
+                    {toNum(inspectedItem.plasmaAttack).toLocaleString()}
+                  </span>
+                </div>
+                <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">
+                  <span className="text-zinc-400 uppercase">IÓN</span>
+                  <span className="text-sky-300 font-bold">
+                    {toNum(inspectedItem.ionAttack).toLocaleString()}
+                  </span>
+                </div>
+                <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">
+                  <span className="text-zinc-400 uppercase">GRAVITÓN</span>
+                  <span className="text-purple-300 font-bold">
+                    {toNum(inspectedItem.gravitonAttack).toLocaleString()}
+                  </span>
+                </div>
+                <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">
+                  <span className="text-zinc-400 uppercase">VIDA</span>
+                  <span className="text-emerald-300 font-bold">
+                    {toNum(inspectedItem.health).toLocaleString()}
+                  </span>
+                </div>
+                <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">
+                  <span className="text-zinc-400 uppercase">ESCUDO</span>
+                  <span className="text-cyan-300 font-bold">
+                    {toNum(inspectedItem.shield).toLocaleString()}
+                  </span>
+                </div>
+                <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">
+                  <span className="text-zinc-400 uppercase">DEFENSA</span>
+                  <span className="text-zinc-200 font-bold">
+                    {toNum(inspectedItem.defense).toLocaleString()}
+                  </span>
+                </div>
+                <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">
+                  <span className="text-zinc-400 uppercase">VELOCIDAD</span>
+                  <span className="text-emerald-200 font-bold">
+                    {toNum(inspectedItem.speed).toLocaleString()}
+                  </span>
+                </div>
+              </div>
+
+              <div className="bg-[#07111a] border border-purple-500/25 rounded-lg p-2.5 space-y-1.5">
+                <div className="text-[8px] font-black text-purple-300 uppercase tracking-wider">
+                  SKILLS ({inspectedSkills.length})
+                </div>
+                {inspectedSkills.length === 0 ? (
+                  <div className="text-[8px] text-zinc-500 uppercase">
+                    SIN SKILLS REGISTRADAS PARA ESTE ACTIVO
                   </div>
-                ) : getItemCategory(selectedChar) === 'Spaceships' ? (
-                  (() => {
-                    const ship = getShipStats(selectedChar);
-                    return (
-                      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 relative z-10 text-white">
-                        <div className="md:col-span-4 flex flex-col items-center gap-2 bg-black/50 border border-cyan-500/30 p-2.5 rounded-xl h-fit">
-                          <div className="relative w-full aspect-square rounded-lg border border-cyan-400/80 overflow-hidden bg-gradient-to-b from-cyan-950/40 via-black to-black p-2 flex items-center justify-center">
-                            <CachedImage 
-                              src={normalizeStorageUrl(
-                                (selectedChar as any).image_url ||
-                                (selectedChar as any).image ||
-                                (selectedChar as any).icon_url ||
-                                (selectedChar as any).img_url ||
-                                selectedChar.avatar_url
-                              ) || resolveImageUrl(selectedChar.avatar_url || (selectedChar as any).image_url)} 
-                              fallbackSrc={FALLBACK_HOLOGRAM_SVG}
-                              alt={ship.name} 
-                              className="max-h-full max-w-full object-contain filter drop-shadow-[0_4px_12px_rgba(6,182,212,0.4)]"
-                              loading="lazy"
-                              decoding="async"
-                              onError={handleSmartImgError}
-                            />
-                            <div className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/90 border border-amber-400 text-amber-300 font-mono font-bold text-[8px]">
-                              x{(selectedChar.quantity || 1).toLocaleString()}
-                            </div>
-                          </div>
-
-                          <div className="w-full space-y-1 font-mono text-[7.5px] uppercase pt-1 border-t border-cyan-900/40">
-                            <div className="flex justify-between text-zinc-400">
-                              <span>FABRICANTE:</span>
-                              <span className="text-cyan-300 font-bold">{ship.company}</span>
-                            </div>
-                            <div className="flex justify-between text-zinc-400">
-                              <span>COLECCIÓN:</span>
-                              <span className="text-amber-300 font-bold">{ship.collection}</span>
-                            </div>
-                            <div className="flex justify-between text-zinc-400">
-                              <span>TAMAÑO/CLASE:</span>
-                              <span className="text-white font-bold">{ship.size}</span>
-                            </div>
-                            <div className="flex justify-between text-zinc-400">
-                              <span>MOTOR:</span>
-                              <span className="text-emerald-400 font-bold truncate max-w-[55%]">{ship.engine}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="md:col-span-8 flex flex-col gap-2 max-h-[350px] overflow-y-auto pr-1 no-scrollbar">
-                          <div className="bg-[#05080e] border border-cyan-500/25 p-2 rounded-lg">
-                            <span className="text-[7px] font-mono tracking-widest text-cyan-400 font-bold uppercase block mb-0.5">
-                              // DESCRIPCIÓN DEL ACTIVO
-                            </span>
-                            <p className="text-[8px] sm:text-[8.5px] font-mono text-zinc-300 leading-relaxed uppercase">
-                              {ship.description}
-                            </p>
-                          </div>
-
-                          <div className="bg-[#070508] border border-red-500/30 p-2 rounded-lg">
-                            <span className="text-[7px] font-mono text-red-400 font-bold tracking-widest uppercase block mb-1 border-b border-red-950 pb-0.5">
-                              MATRIZ OFENSIVA
-                            </span>
-                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 font-mono text-[8px]">
-                              <div className="bg-black/60 border border-red-950/60 p-1 rounded flex justify-between">
-                                <span className="text-zinc-400">Base Atk:</span>
-                                <span className="text-white font-black">{ship.attack} DMG</span>
-                              </div>
-                              <div className="bg-black/60 border border-red-950/60 p-1 rounded flex justify-between">
-                                <span className="text-zinc-400">Laser:</span>
-                                <span className="text-cyan-300 font-black">{ship.laserAttack} DMG</span>
-                              </div>
-                              <div className="bg-black/60 border border-red-950/60 p-1 rounded flex justify-between">
-                                <span className="text-zinc-400">Plasma:</span>
-                                <span className="text-purple-300 font-black">{ship.plasmaAttack} DMG</span>
-                              </div>
-                              <div className="bg-black/60 border border-red-950/60 p-1 rounded flex justify-between">
-                                <span className="text-zinc-400">Ionic:</span>
-                                <span className="text-blue-300 font-black">{ship.ionAttack} DMG</span>
-                              </div>
-                              <div className="bg-black/60 border border-red-950/60 p-1 rounded flex justify-between col-span-2 sm:col-span-1">
-                                <span className="text-zinc-400">Graviton:</span>
-                                <span className="text-emerald-300 font-black">{ship.gravitonAttack} DMG</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2">
-                            <div className="bg-[#04080e] border border-cyan-500/30 p-2 rounded-lg">
-                              <span className="text-[7px] font-mono text-cyan-400 font-bold tracking-widest uppercase block mb-1 border-b border-cyan-950 pb-0.5">
-                                BLINDAJE Y CINEMÁTICA
-                              </span>
-                              <div className="space-y-1 font-mono text-[8px]">
-                                <div className="flex justify-between bg-black/60 px-1.5 py-0.5 rounded border border-cyan-950">
-                                  <span className="text-zinc-400">HP:</span>
-                                  <span className="text-white font-bold">{ship.health}</span>
-                                </div>
-                                <div className="flex justify-between bg-black/60 px-1.5 py-0.5 rounded border border-cyan-950">
-                                  <span className="text-zinc-400">Shield:</span>
-                                  <span className="text-purple-400 font-bold">{ship.shield}</span>
-                                </div>
-                                <div className="flex justify-between bg-black/60 px-1.5 py-0.5 rounded border border-cyan-950">
-                                  <span className="text-zinc-400">Defense:</span>
-                                  <span className="text-cyan-300 font-bold">{ship.defense}</span>
-                                </div>
-                                <div className="flex justify-between bg-black/60 px-1.5 py-0.5 rounded border border-cyan-950">
-                                  <span className="text-zinc-400">Speed:</span>
-                                  <span className="text-amber-400 font-bold">{ship.speed}</span>
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="bg-[#05090a] border border-amber-500/30 p-2 rounded-lg">
-                              <span className="text-[7px] font-mono text-amber-400 font-bold tracking-widest uppercase block mb-1 border-b border-amber-950 pb-0.5">
-                                LOGÍSTICA Y RECURSOS
-                              </span>
-                              <div className="space-y-1 font-mono text-[8px]">
-                                <div className="flex justify-between bg-black/60 px-1.5 py-0.5 rounded border border-amber-950">
-                                  <span className="text-zinc-400">Cargo:</span>
-                                  <span className="text-white font-bold">{ship.cargo.toLocaleString()} U</span>
-                                </div>
-                                <div className="flex justify-between bg-black/60 px-1.5 py-0.5 rounded border border-amber-950">
-                                  <span className="text-zinc-400">Producción:</span>
-                                  <span className="text-emerald-400 font-bold">+{ship.production}%</span>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-
-                        </div>
-                      </div>
-                    );
-                  })()
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3 relative z-10">
-                    <div className="md:col-span-4 flex flex-col items-center gap-2 bg-black/40 border border-cyan-950 p-3 rounded-xl text-center h-fit">
-                      <div className="relative w-24 h-24 rounded-xl border border-cyan-400 overflow-hidden shadow-[0_0_15px_rgba(34,211,238,0.25)]">
-                        <CachedImage 
-                          src={normalizeStorageUrl(
-                            (selectedChar as any).image_url ||
-                            (selectedChar as any).image ||
-                            (selectedChar as any).icon_url ||
-                            (selectedChar as any).img_url ||
-                            selectedChar.avatar_url
-                          ) || resolveImageUrl(selectedChar.avatar_url || (selectedChar as any).image_url)} 
-                          fallbackSrc={FALLBACK_HOLOGRAM_SVG}
-                          alt={selectedChar.name} 
-                          className="w-full h-full object-cover" 
-                          loading="lazy"
-                          decoding="async"
-                          onError={handleSmartImgError}
-                        />
-                        <div className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-cyan-950 border border-amber-400 text-amber-300 font-mono font-black text-[8px] shadow">
-                          x{(selectedChar.quantity || 1).toLocaleString()}
-                        </div>
+                  <div className="space-y-1">
+                    {inspectedSkills.map((sk, sIdx) => (
+                      <div
+                        key={sIdx}
+                        className="text-[8.5px] text-purple-100 bg-purple-950/40 border border-purple-500/30 rounded px-2 py-1 uppercase"
+                      >
+                        {sk}
                       </div>
-
-                      <div className="font-mono text-[8px] text-zinc-400 space-y-1 w-full text-left uppercase mt-1">
-                        <p className="flex justify-between border-b border-zinc-900 pb-0.5">
-                          <span>FACCIÓN:</span> <span className="text-cyan-300 font-bold">{selectedChar.faction}</span>
-                        </p>
-                        <p className="flex justify-between border-b border-zinc-900 pb-0.5">
-                          <span>RAREZA:</span> <span className="text-amber-400 font-bold">{selectedChar.rarity}</span>
-                        </p>
-                        <p className="flex justify-between">
-                          <span>TIPO:</span> <span className="text-purple-400 font-bold">{selectedChar.category}</span>
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="md:col-span-8 flex flex-col justify-start gap-2">
-                      <div className="bg-black/50 border border-cyan-950 p-2 rounded-xl">
-                        <span className="text-[7.5px] font-mono tracking-widest text-cyan-400 font-bold uppercase block mb-0.5">{t('inventory.detail.description', 'DESCRIPCIÓN TÁCTICA')}</span>
-                        <p className="text-[8.5px] sm:text-[9px] font-sans text-zinc-300 leading-relaxed uppercase">{selectedChar.description || "Sin descripción disponible."}</p>
-                      </div>
-
-                      <div className="bg-black/40 border border-amber-900/40 p-2 rounded-xl font-mono text-[8px]">
-                        <span className="text-[7.5px] text-amber-400 font-bold tracking-widest uppercase block mb-1 border-b border-amber-900/30 pb-0.5">{t('inventory.detail.module_card', 'PARÁMETROS DEL MÓDULO')}</span>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <div className="bg-black/60 border border-amber-950/50 p-1 rounded flex justify-between">
-                            <span className="text-zinc-500 text-[7px]">POW</span>
-                            <span className="text-emerald-400 font-black">{selectedChar.power_score || 0}</span>
-                          </div>
-                          <div className="bg-black/60 border border-amber-950/50 p-1 rounded flex justify-between">
-                            <span className="text-zinc-500 text-[7px]">Rango</span>
-                            <span className="text-white font-black">LVL {selectedChar.level || 1}</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+                    ))}
                   </div>
                 )}
               </div>
 
-              <div className="shrink-0 border-t border-cyan-950/80 pt-2.5 mt-2 flex justify-between items-center gap-2 relative z-10">
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => setShowSkillsPopup(true)}
-                    className="px-3 py-1.5 bg-purple-950/60 hover:bg-purple-900 border border-purple-500/50 text-purple-300 rounded-lg text-[8px] sm:text-[8.5px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer shadow-[0_0_10px_rgba(168,85,247,0.3)] flex items-center gap-1.5"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-                    [SKILLS]
-                  </button>
-
-                  {getItemCategory(selectedChar) === 'Spaceships' && showSubModal === null && !selectedChar.is_in_flight && (
-                    <button
-                      onClick={() => setShowSubModal("fleet")}
-                      className="px-3 py-1.5 bg-cyan-950/60 hover:bg-cyan-900 border border-cyan-500/50 text-cyan-300 rounded-lg text-[8px] sm:text-[8.5px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5"
-                    >
-                      <Layers className="w-3.5 h-3.5 text-cyan-400" />
-                      [Añadir a Flota]
-                    </button>
-                  )}
-                  {showSubModal !== null && (
-                    <button
-                      onClick={() => setShowSubModal(null)}
-                      className="px-3 py-1.5 bg-white/5 hover:bg-white/10 border border-cyan-900/50 text-cyan-400 rounded-lg text-[8px] sm:text-[8.5px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer"
-                    >
-                      [Atrás]
-                    </button>
-                  )}
-                </div>
-
-                <Button variant="secondary" size="sm" onClick={() => setSelectedChar(null)} className="text-[8px] sm:text-[8.5px] font-mono font-bold uppercase cursor-pointer">
-                  {t('inventory.detail.close_btn', 'CERRAR')}
-                </Button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {showSkillsPopup && selectedChar && (
-          <div className="fixed inset-0 bg-black/90 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 z-[10000]">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              className="w-full max-w-md max-h-[88dvh] flex flex-col hud-panel hud-corners border border-purple-500/60 rounded-2xl p-3 sm:p-4 relative overflow-hidden shadow-[0_0_60px_rgba(168,85,247,0.3)] text-left font-mono text-white"
-            >
-              <div className="shrink-0 flex justify-between items-center border-b border-purple-900/50 pb-2 mb-2">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-purple-400 animate-pulse" />
-                  <h3 className="text-xs font-black text-white uppercase tracking-widest">
-                    {t('inventory.detail.skills_title', 'HABILIDADES TÁCTICAS')}
-                  </h3>
-                </div>
+              <div className="flex items-center justify-end gap-2 pt-1">
                 <button
-                  onClick={() => setShowSkillsPopup(false)}
-                  className="w-6 h-6 rounded-full bg-purple-950 border border-purple-800 text-purple-300 hover:text-white font-bold cursor-pointer flex items-center justify-center"
+                  type="button"
+                  onClick={() => setInspectedItem(null)}
+                  className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-cyan-400 to-emerald-400 text-[#04080e] text-[8.5px] font-black uppercase cursor-pointer"
                 >
-                  ✕
-                </button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 custom-scrollbar overscroll-contain">
-                <div className="p-2 bg-black/60 border border-purple-950 rounded-xl flex items-center justify-between opacity-50 grayscale pointer-events-none">
-                  <span className="text-[9.5px] text-white font-bold uppercase">{selectedChar.name}</span>
-                  <span className="text-[7.5px] bg-purple-950 text-purple-300 px-2 py-0.5 rounded font-bold uppercase border border-purple-800">
-                    {selectedChar.category}
-                  </span>
-                </div>
-
-                <div className="flex flex-col items-center justify-center p-6 bg-black/80 rounded-xl border border-purple-900/50 relative overflow-hidden">
-                  <Lock className="w-8 h-8 text-purple-400 mb-2 opacity-80" />
-                  <span className="text-[12px] font-black text-purple-300 tracking-widest uppercase">
-                    {t('inventory.detail.skills_coming_soon', 'MÓDULO DE HABILIDADES')}
-                  </span>
-                  <p className="text-[8px] text-zinc-500 mt-2 text-center uppercase">
-                    {t('inventory.detail.skills_wip', 'SISTEMA EN CALIBRACIÓN CUÁNTICA')}
-                  </p>
-                </div>
-              </div>
-
-              <div className="shrink-0 mt-2 pt-2 border-t border-purple-900/40 flex justify-end">
-                <button
-                  onClick={() => setShowSkillsPopup(false)}
-                  className="w-full py-1.5 bg-purple-950 hover:bg-purple-900 border border-purple-500/50 text-purple-200 text-[9px] font-black uppercase rounded-xl transition-all cursor-pointer text-center"
-                >
-                  {t('inventory.detail.accept', 'ENTENDIDO')}
+                  CERRAR
                 </button>
               </div>
             </motion.div>
-          </div>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>

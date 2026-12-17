@@ -396,7 +396,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   return (
     <GalaxyFrame className="w-full max-w-7xl mx-auto h-full max-h-full font-mono text-left select-none text-white flex flex-col min-h-0" innerPadding="p-2 sm:p-3 h-full flex flex-col min-h-0">
       <div className="flex flex-col gap-2 h-full min-h-0 flex-1 overflow-hidden">
-        <div className="w-full bg-[#05070a] border border-cyan-500/30 p-2.5 sm:p-3 rounded-xl flex flex-col sm:flex-row justify-between items-center gap-2 shrink-0">
+        <div className="w-full aaa-card p-2.5 sm:p-3 rounded-xl flex flex-col sm:flex-row justify-between items-center gap-2 shrink-0">
           <div className="flex items-center gap-2.5">
             <button
               onClick={onBack}
@@ -442,7 +442,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           </div>
         </div>
 
-        <div className="w-full bg-[#05070a] border border-cyan-500/20 p-3 rounded-xl flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
+        <div className="w-full aaa-surface p-3 rounded-xl flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
           <div className="flex flex-wrap items-center gap-1 text-[8px] font-bold uppercase">
             {[
               { id: 'ALL', label: t('market.rarities.all') },

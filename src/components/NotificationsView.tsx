@@ -240,7 +240,7 @@ export const NotificationsView: React.FC<{
         </div>
 
         {/* BARRA DE PESTAÑAS Y FILTROS */}
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0a0f14]/85 border border-cyan-900/35 px-3 py-1.5 rounded-xl mb-2.5 shrink-0 font-mono text-[8.5px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 aaa-surface px-3 py-1.5 rounded-xl mb-2.5 shrink-0 font-mono text-[8.5px]">
           <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
             {[
               { id: "ALL", label: t('notifications.tabs.all') },
@@ -298,8 +298,10 @@ export const NotificationsView: React.FC<{
               </span>
             </div>
           ) : filteredNotifications.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-full gap-2 text-zinc-500 text-[9.5px] font-mono uppercase tracking-widest py-16">
-              <Bell className="w-8 h-8 text-zinc-700 mb-1" />
+            <div className="aaa-empty-state rounded-2xl flex flex-col items-center justify-center h-full gap-2 text-zinc-400 text-[9.5px] font-mono uppercase tracking-widest py-16">
+              <div className="p-3 rounded-xl bg-cyan-950/40 border border-cyan-500/20">
+                <Bell className="w-7 h-7 text-cyan-500/60" />
+              </div>
               <span>{t('notifications.empty')}</span>
             </div>
           ) : (
@@ -309,10 +311,11 @@ export const NotificationsView: React.FC<{
                 initial={{ opacity: 0, y: 5 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -5 }}
+                transition={{ duration: 0.16, ease: 'easeOut' }}
                 className={`p-3 rounded-2xl border transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
                   !n.is_read
-                    ? "bg-[#08121a]/90 border-cyan-500/50 shadow-[0_0_15px_rgba(6,182,212,0.12)]"
-                    : "bg-[#05080c]/60 border-cyan-950/60 opacity-80 hover:opacity-100"
+                    ? "aaa-card border-cyan-500/50 shadow-[0_0_16px_rgba(6,182,212,0.14)]"
+                    : "bg-[#05080c]/70 border-cyan-950/60 opacity-85 hover:opacity-100"
                 }`}
               >
                 <div className="flex items-start gap-3 flex-1 min-w-0">

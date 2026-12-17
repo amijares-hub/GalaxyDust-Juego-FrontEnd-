@@ -68,6 +68,20 @@ export interface ActiveDominationExpedition {
   expedition_snapshot?: any;
   reward_details?: any;
   is_claimed?: boolean;
+  // Columnas reales de domination_expeditions
+  phase?: string;
+  target_star_id?: string;
+  target_star_name?: string;
+  action_type?: string;
+  travel_ends_at?: string;
+  domination_ends_at?: string;
+  return_ends_at?: string;
+  qmp_consumed?: boolean;
+  loot_metal?: number;
+  loot_crystal?: number;
+  captured_ships?: any[];
+  ship_ids?: string[];
+  created_at?: string;
 }
 
 export interface PvpLeaderboardEntry {
@@ -88,6 +102,7 @@ export interface DominationCombatResolution {
   outcome?: string;
   victory?: boolean;
   is_victory?: boolean;
+  attacker_wins?: boolean;
   action_type?: string;
   star_name?: string;
   star_id?: string;
@@ -96,6 +111,8 @@ export interface DominationCombatResolution {
   control_status?: string;
   loot?: Record<string, number>;
   resources_looted?: Record<string, number>;
+  loot_metal?: number;
+  loot_crystal?: number;
   metal_looted?: number;
   crystal_looted?: number;
   deuterium_looted?: number;
@@ -106,6 +123,61 @@ export interface DominationCombatResolution {
   losses?: any[];
   ships_destroyed?: number;
   rating_delta?: number;
+  atk_power?: number;
+  def_power?: number;
+  atk_avg_speed?: number;
+  def_avg_speed?: number;
+  shield_absorbed?: number;
+  hull_damage?: number;
+  attacker_ships?: Array<{
+    id?: string;
+    name?: string;
+    health?: number;
+    remaining_health?: number;
+    max_health?: number;
+    percentage_health?: number;
+    damage_taken?: number;
+    hull_damage?: number;
+    shield?: number;
+    remaining_shield?: number;
+    status?: string;
+  }>;
+  defender_ships?: Array<{
+    id?: string;
+    name?: string;
+    health?: number;
+    remaining_health?: number;
+    max_health?: number;
+    percentage_health?: number;
+    damage_taken?: number;
+    hull_damage?: number;
+    shield?: number;
+    remaining_shield?: number;
+    status?: string;
+  }>;
+  active_skills?: Array<{
+    skill_key?: string;
+    name?: string;
+    source?: string;
+    bonus?: string | number;
+    timing?: string;
+    description?: string;
+  } | string>;
+  battle_log?: any[];
+  combat_phases?: Array<{
+    phase?: string;
+    title?: string;
+    detail?: string;
+    description?: string;
+    summary?: string;
+  }>;
+  initiative?: string;
+  shield_damage?: number;
+  is_npc_test?: boolean;
+  grants_ranking_points?: boolean;
+  attacker_name?: string;
+  defender_name?: string;
+  is_draw?: boolean;
   message?: string;
   error?: string;
 }
@@ -120,14 +192,18 @@ const USER_SHIPS_MINIMAL_COLS = 'id, user_id, id_ship, on_air';
 
 const USER_QMPS_COLS = 'id, user_id, id_qmp, uses';
 
+const DOMINATION_EXPEDITIONS_COLS =
+  'id, user_id, target_star_id, target_star_name, action_type, phase, travel_ends_at, domination_ends_at, return_ends_at, qmp_consumed, loot_metal, loot_crystal, captured_ships, is_claimed, ship_ids, created_at';
+
 const ACTIVE_EXPEDITIONS_HUD_COLS =
-  'id, user_id, fleet_name, sector_name, status, departure_time, estimated_return_time, duration_hours, risk_factor, fleet_composition, rewards_claimed, progress_percentage';
+  'id, user_id, fleet_name, sector_name, status, launch_time, estimated_return_time, fleet_composition, is_claimed';
 
 const ACTIVE_EXPEDITIONS_MINIMAL_COLS =
   'id, user_id, fleet_name, sector_name, status, estimated_return_time';
 
 let shipsColFallbackActive = false;
 let expColFallbackActive = false;
+let dominationTableUnavailable = false;
 let clockRpcUnavailable = false;
 let lastClockSyncAttemptMs = 0;
 let cachedClockOffsetMs = 0;
@@ -346,11 +422,57 @@ export const dominationService = {
   },
 
   /**
-   * Expediciones activas de Dominación/PvP usando proyección verificada de active_expeditions (sin SELECT * ni order por columna inexistente)
+   * Expediciones activas de Dominación/PvP usando las columnas reales de domination_expeditions (con fallback seguro a active_expeditions)
    */
   async fetchActiveDominationExpeditions(userId: string): Promise<ActiveDominationExpedition[]> {
     if (!isValidUuid(userId)) return [];
     try {
+      if (!dominationTableUnavailable) {
+        const { data: domRows, error: domErr } = await supabase
+          .from('domination_expeditions')
+          .select(DOMINATION_EXPEDITIONS_COLS)
+          .eq('user_id', userId)
+          .eq('is_claimed', false)
+          .limit(50);
+
+        if (!domErr && Array.isArray(domRows)) {
+          return [...domRows]
+            .sort((a: any, b: any) => {
+              const ta = new Date(a?.created_at || a?.travel_ends_at || a?.return_ends_at || 0).getTime();
+              const tb = new Date(b?.created_at || b?.travel_ends_at || b?.return_ends_at || 0).getTime();
+              return tb - ta;
+            })
+            .map((r: any): ActiveDominationExpedition => {
+              const normalizedPhase = String(r.phase || r.status || 'IN_PROGRESS');
+              const normalizedStarName = String(r.target_star_name || r.sector_name || r.target_star_id || 'SECTOR');
+              const normalizedEndTime = String(
+                r.return_ends_at || r.domination_ends_at || r.travel_ends_at || r.estimated_return_time || new Date().toISOString()
+              );
+              return {
+                ...r,
+                id: String(r.id),
+                user_id: String(r.user_id || userId),
+                sector_name: normalizedStarName,
+                status: normalizedPhase,
+                phase: normalizedPhase,
+                target_star_name: normalizedStarName,
+                estimated_return_time: normalizedEndTime,
+                qmp_consumed: Boolean(r.qmp_consumed),
+                loot_metal: Number(r.loot_metal ?? 0),
+                loot_crystal: Number(r.loot_crystal ?? 0),
+                captured_ships: Array.isArray(r.captured_ships) ? r.captured_ships : [],
+                is_claimed: Boolean(r.is_claimed),
+                ship_ids: Array.isArray(r.ship_ids) ? r.ship_ids.map(String) : [],
+              };
+            });
+        }
+
+        const errMsg = String(domErr?.message || '').toLowerCase();
+        if (errMsg.includes('does not exist') || errMsg.includes('could not find') || domErr?.code === '42P01') {
+          dominationTableUnavailable = true;
+        }
+      }
+
       let rows: any[] = [];
       if (!expColFallbackActive) {
         const { data, error } = await supabase
@@ -385,7 +507,15 @@ export const dominationService = {
           const tb = new Date(b?.departure_time || b?.launch_time || b?.estimated_return_time || 0).getTime();
           return tb - ta;
         })
-        .filter(isDominationExpeditionRow) as ActiveDominationExpedition[];
+        .filter(isDominationExpeditionRow)
+        .map((r: any) => ({
+          ...r,
+          sector_name: String(r.target_star_name || r.sector_name || 'SECTOR'),
+          estimated_return_time: String(
+            r.return_ends_at || r.domination_ends_at || r.travel_ends_at || r.estimated_return_time || new Date().toISOString()
+          ),
+          status: String(r.phase || r.status || 'IN_PROGRESS'),
+        })) as ActiveDominationExpedition[];
     } catch (err) {
       console.warn('[DOMINATION] Error en fetchActiveDominationExpeditions:', err);
       return [];

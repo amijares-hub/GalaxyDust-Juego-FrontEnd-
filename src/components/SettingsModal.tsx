@@ -45,10 +45,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     <AnimatePresence>
       <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[10000] flex items-center justify-center p-3 sm:p-4 select-none font-mono">
         <motion.div
-          initial={{ opacity: 0, scale: 0.94, y: 10 }}
+          initial={{ opacity: 0, scale: 0.96, y: 8 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.94, y: 10 }}
-          transition={{ duration: 0.2 }}
+          exit={{ opacity: 0, scale: 0.96, y: 8 }}
+          transition={{ duration: 0.18, ease: 'easeOut' }}
           className="w-full max-w-lg"
         >
           <GalaxyFrame className="w-full overflow-hidden text-left" innerPadding="p-4 sm:p-6">
@@ -125,7 +125,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* SECCIÓN 2: IDIOMA */}
-              <div className="bg-[#05080c] border border-cyan-950 p-3 rounded-xl flex items-center justify-between">
+              <div className="aaa-card p-3 rounded-xl flex items-center justify-between">
                 <div>
                   <span className="text-[9px] font-black tracking-wider uppercase text-cyan-300 block">
                     IDIOMA TÁCTICO
@@ -137,20 +137,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex gap-1.5">
                   <button
                     onClick={() => handleLanguageChange('es')}
-                    className={`px-2.5 py-1 rounded text-[8px] font-black uppercase border transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded text-[8px] font-black uppercase border transition-all cursor-pointer active:scale-[0.98] ${
                       i18n.language.startsWith('es')
-                        ? 'bg-cyan-950 border-cyan-400 text-cyan-300 shadow-[0_0_8px_rgba(6,182,212,0.3)]'
-                        : 'bg-black border-cyan-950 text-zinc-500 hover:text-white'
+                        ? 'bg-cyan-950/90 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.28)]'
+                        : 'bg-[#040a12] border-cyan-950 text-zinc-500 hover:text-white'
                     }`}
                   >
                     ESPAÑOL
                   </button>
                   <button
                     onClick={() => handleLanguageChange('en')}
-                    className={`px-2.5 py-1 rounded text-[8px] font-black uppercase border transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded text-[8px] font-black uppercase border transition-all cursor-pointer active:scale-[0.98] ${
                       i18n.language.startsWith('en')
-                        ? 'bg-cyan-950 border-cyan-400 text-cyan-300 shadow-[0_0_8px_rgba(6,182,212,0.3)]'
-                        : 'bg-black border-cyan-950 text-zinc-500 hover:text-white'
+                        ? 'bg-cyan-950/90 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.28)]'
+                        : 'bg-[#040a12] border-cyan-950 text-zinc-500 hover:text-white'
                     }`}
                   >
                     ENGLISH
@@ -159,7 +159,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* SECCIÓN 3: TUTORIAL Y REINICIO DE GUÍA */}
-              <div className="bg-[#05080c] border border-cyan-950 p-3 rounded-xl flex items-center justify-between">
+              <div className="aaa-card p-3 rounded-xl flex items-center justify-between">
                 <div>
                   <span className="text-[9px] font-black tracking-wider uppercase text-cyan-300 block">
                     GD TUTORIAL // ENTRENAMIENTO TÁCTICO

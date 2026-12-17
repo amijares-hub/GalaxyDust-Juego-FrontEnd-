@@ -96,7 +96,7 @@ export const ResourceCardsGrid: React.FC<{
       variants={containerVariants}
       initial="hidden"
       animate="visible"
-      className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 ${className}`}
+      className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 auto-rows-fr ${className}`}
     >
       {items.map((item) => {
         const theme = ACCENT_MAP[item.accent];
@@ -108,7 +108,7 @@ export const ResourceCardsGrid: React.FC<{
             whileHover={{ scale: 1.03 }}
             whileTap={{ scale: 0.98 }}
             onClick={item.onClick}
-            className={`group relative rounded-xl border bg-gradient-to-br from-[#05080c] via-[#04070b] to-[#020508] p-4 text-left font-mono cursor-pointer overflow-hidden transition-colors shadow-[0_8px_24px_rgba(0,0,0,0.65)] flex flex-col justify-between gap-4 min-h-[132px] ${theme.border}`}
+            className={`group relative rounded-xl border bg-gradient-to-br from-[#05080c] via-[#04070b] to-[#020508] p-3.5 sm:p-4 text-left font-mono cursor-pointer overflow-hidden transition-colors shadow-[0_8px_24px_rgba(0,0,0,0.65)] h-full min-h-[112px] flex flex-col justify-between gap-2.5 ${theme.border}`}
           >
             <div
               aria-hidden="true"

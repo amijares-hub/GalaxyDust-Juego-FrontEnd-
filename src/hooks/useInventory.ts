@@ -1,5 +1,23 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { isDevPreviewEnabled } from '../lib/devPreview';
+
+export interface MaterializerActionResult {
+  success: boolean;
+  message: string;
+  outcomeConfig?: {
+    consume_blueprint?: boolean;
+    consume_resources?: boolean;
+    reward_item_code?: string | null;
+    timing?: string;
+  };
+}
+
+export interface RepairKitActionResult {
+  success: boolean;
+  message: string;
+  newHealthPct?: number;
+}
 
 export interface InventoryItem {
   id: string;
@@ -915,11 +933,167 @@ export const useInventory = () => {
     );
   };
 
+  const resolveMaterializerSkillSecure = useCallback(
+    async (materializerItem: InventoryItem): Promise<MaterializerActionResult> => {
+      const desc = String(materializerItem.description || '');
+      const timing = desc.toLowerCase().includes('inicio')
+        ? 'Al inicio'
+        : desc.toLowerCase().includes('ciclo')
+        ? 'Por ciclo'
+        : 'Al final';
+
+      if (isDevPreviewEnabled()) {
+        return {
+          success: false,
+          message: 'MODO PREVIEW: Materializador deshabilitado sin sesión real.',
+          outcomeConfig: { timing },
+        };
+      }
+
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.user?.id) {
+          return { success: false, message: 'Sesión no activa para activar materializador.' };
+        }
+
+        const rawId = String(materializerItem.id || '').replace(/^mat_|^cons_|^bp_/, '');
+        const { data, error } = await supabase.rpc('resolve_materializer_skill_secure', {
+          p_user_id: session.user.id,
+          p_materializer_id: rawId,
+          p_seed_id: materializerItem.seed_id || null,
+        });
+
+        if (error) {
+          return {
+            success: false,
+            message: error.message || 'Materializador no disponible en este entorno.',
+            outcomeConfig: { timing },
+          };
+        }
+
+        const parsed: any = typeof data === 'string' ? JSON.parse(data) : data || {};
+        if (parsed.success === false) {
+          return {
+            success: false,
+            message: parsed.error || parsed.message || 'No se pudo resolver el materializador.',
+          };
+        }
+
+        const oc = parsed.outcome_config || {};
+        const rewardCode = oc.reward_item_code || parsed.reward_item_code || null;
+
+        await fetchInventory();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('gd_refresh_inventory'));
+          window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
+        }
+
+        return {
+          success: true,
+          message: rewardCode
+            ? `✨ MATERIALIZADOR COMPLETADO (${timing}): ${rewardCode}`
+            : `✨ MATERIALIZADOR COMPLETADO (${timing})`,
+          outcomeConfig: {
+            consume_blueprint: Boolean(oc.consume_blueprint),
+            consume_resources: Boolean(oc.consume_resources),
+            reward_item_code: rewardCode,
+            timing,
+          },
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          message: err?.message || 'Error al activar el materializador.',
+        };
+      }
+    },
+    [fetchInventory]
+  );
+
+  const applyRepairKitSecure = useCallback(
+    async (kitItem: InventoryItem, targetShipItem: InventoryItem): Promise<RepairKitActionResult> => {
+      if (isDevPreviewEnabled()) {
+        return {
+          success: false,
+          message: 'MODO PREVIEW: Kit de reparación deshabilitado sin sesión real.',
+        };
+      }
+
+      const shipPct = Number((targetShipItem as any).percentage_health ?? 100);
+      const shipHp = Number((targetShipItem as any).health ?? 100);
+      const shipMaxHp = Number((targetShipItem as any).max_health ?? 100);
+      if (shipPct >= 100 && shipHp >= shipMaxHp) {
+        return {
+          success: false,
+          message: 'LA NAVE YA SE ENCUENTRA AL 100% DE RESISTENCIA (TOPE MÁXIMO).',
+          newHealthPct: 100,
+        };
+      }
+
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.user?.id) {
+          return { success: false, message: 'Sesión no activa para aplicar kit de reparación.' };
+        }
+
+        const rawKitId = String(kitItem.id || '').replace(/^cons_|^kit_/, '');
+        const rawShipId = String(targetShipItem.id || '').replace(/^ship_/, '');
+        const { data, error } = await supabase.rpc('apply_repair_kit_secure', {
+          p_user_id: session.user.id,
+          p_kit_id: rawKitId,
+          p_ship_id: rawShipId,
+        });
+
+        if (error) {
+          return {
+            success: false,
+            message: error.message || 'Kit de reparación no disponible en este entorno.',
+          };
+        }
+
+        const parsed: any = typeof data === 'string' ? JSON.parse(data) : data || {};
+        if (parsed.success === false) {
+          return {
+            success: false,
+            message: parsed.error || parsed.message || 'No se pudo reparar la nave.',
+          };
+        }
+
+        const clampedPct = Math.min(100, Number(parsed.new_percentage_health ?? parsed.percentage_health ?? 100));
+        await fetchInventory();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('gd_refresh_inventory'));
+          window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
+        }
+
+        return {
+          success: true,
+          message: `🔧 NAVE REPARADA AL ${Math.round(clampedPct)}% DE RESISTENCIA (MÁX 100%)`,
+          newHealthPct: clampedPct,
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          message: err?.message || 'Error al aplicar el kit de reparación.',
+        };
+      }
+    },
+    [fetchInventory]
+  );
+
   useEffect(() => {
     fetchInventory();
   }, [fetchInventory]);
 
-  return { items, loading, error, refreshInventory: fetchInventory, toggleFavorite };
+  return {
+    items,
+    loading,
+    error,
+    refreshInventory: fetchInventory,
+    toggleFavorite,
+    resolveMaterializerSkillSecure,
+    applyRepairKitSecure,
+  };
 };
 
 export default useInventory;

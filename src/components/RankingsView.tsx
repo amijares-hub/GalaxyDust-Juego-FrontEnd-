@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  ArrowLeft,
+  ChevronLeft,
   Crown,
   Loader2,
   Rocket,
@@ -10,7 +10,6 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { GalaxyFrame } from './CanView';
 import { useAudioEngine } from '../hooks/useAudioEngine';
 import {
   GalaxyClusterSeed,
@@ -18,7 +17,7 @@ import {
   RankingCategory,
   rankingsService,
 } from '../services/rankingsService';
-import { ResourceCardItem, ResourceCardsGrid } from './ui/resource-cards-grid';
+import { supabase } from '../lib/supabase';
 
 interface RankingsViewProps {
   onBack?: () => void;
@@ -31,6 +30,8 @@ interface SelectedRankingSpec {
   gcId?: number | string | null;
   title: string;
   metricLabel: string;
+  accent: 'red' | 'cyan' | 'amber' | 'purple' | 'emerald';
+  badge: string;
 }
 
 export const RankingsView: React.FC<RankingsViewProps> = ({
@@ -39,30 +40,74 @@ export const RankingsView: React.FC<RankingsViewProps> = ({
 }) => {
   const { playSfx } = useAudioEngine();
 
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [clusters, setClusters] = useState<GalaxyClusterSeed[]>([]);
-  const [isLoadingClusters, setIsLoadingClusters] = useState(true);
+  const [previewMap, setPreviewMap] = useState<Record<string, GalaxyRankingRow[]>>({});
+  const [isLoadingCards, setIsLoadingCards] = useState(true);
 
-  // Estado del modal de detalle (carga bajo demanda, cero polling)
   const [activeRanking, setActiveRanking] = useState<SelectedRankingSpec | null>(null);
   const [rankingRows, setRankingRows] = useState<GalaxyRankingRow[]>([]);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let mounted = true;
-    const loadClusters = async () => {
-      setIsLoadingClusters(true);
-      const rows = await rankingsService.fetchAvailableGalaxyClusters();
-      if (mounted) {
-        setClusters(rows);
-        setIsLoadingClusters(false);
-      }
-    };
-    loadClusters();
-    return () => {
-      mounted = false;
-    };
+  const loadRankingsOverview = useCallback(async () => {
+    setIsLoadingCards(true);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const uid = session?.user?.id || null;
+      setCurrentUserId(uid);
+
+      const gcRows = await rankingsService.fetchAvailableGalaxyClusters();
+      setClusters(gcRows);
+
+      const baseSpecs: Array<{
+        key: string;
+        category: RankingCategory;
+        gcId?: number | string | null;
+      }> = [
+        { key: 'DOMINATION_POINTS', category: 'DOMINATION_POINTS', gcId: null },
+        ...(gcRows[0]
+          ? [
+              {
+                key: `EXPEDITIONS_GC_${gcRows[0].id}`,
+                category: 'EXPEDITIONS_GC' as RankingCategory,
+                gcId: gcRows[0].id,
+              },
+            ]
+          : []),
+        { key: 'MOST_SHIPS', category: 'MOST_SHIPS', gcId: null },
+        { key: 'COMMANDER_LEVEL', category: 'COMMANDER_LEVEL', gcId: null },
+        { key: 'COMMANDER_POW', category: 'COMMANDER_POW', gcId: null },
+      ];
+
+      const settled = await Promise.allSettled(
+        baseSpecs.map(async (spec) => {
+          const res = await rankingsService.fetchGalaxyRankingsSecure(
+            spec.category,
+            spec.gcId ?? null,
+            20
+          );
+          return { key: spec.key, rows: res.error ? [] : res.data };
+        })
+      );
+
+      const nextMap: Record<string, GalaxyRankingRow[]> = {};
+      settled.forEach((item) => {
+        if (item.status === 'fulfilled') {
+          nextMap[item.value.key] = item.value.rows;
+        }
+      });
+      setPreviewMap(nextMap);
+    } finally {
+      setIsLoadingCards(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadRankingsOverview();
+  }, [loadRankingsOverview]);
 
   const handleOpenRanking = async (spec: SelectedRankingSpec) => {
     playSfx(880);
@@ -81,146 +126,252 @@ export const RankingsView: React.FC<RankingsViewProps> = ({
     if (error) {
       const msg = error?.message || 'No se pudo cargar este ranking.';
       setDetailError(msg);
-      if (triggerNotification) {
-        triggerNotification(`⛔ ${msg}`);
-      }
+      triggerNotification?.(`⛔ ${msg}`);
       return;
     }
 
     setRankingRows(data);
   };
 
-  const cards = useMemo<ResourceCardItem[]>(() => {
-    const list: ResourceCardItem[] = [
-      {
-        id: 'DOMINATION_POINTS',
-        title: 'DOMINATION POINTS',
-        subtitle: 'Clasificación PvP y puntos de soberanía estelar',
-        badge: 'PVP',
-        accent: 'red',
-        icon: <Swords className="w-5 h-5" />,
-        onClick: () =>
-          handleOpenRanking({
-            id: 'DOMINATION_POINTS',
-            category: 'DOMINATION_POINTS',
-            title: 'RANKING // DOMINATION POINTS',
-            metricLabel: 'PUNTOS',
-          }),
-      },
-      ...clusters.map((gc) => ({
-        id: `EXPEDITIONS_GC_${gc.id}`,
-        title: `EXPEDICIONES // ${String(gc.name).toUpperCase()}`,
-        subtitle: `Total de expediciones completadas en ${gc.name}`,
-        badge: 'GC',
-        accent: 'cyan' as const,
-        icon: <Rocket className="w-5 h-5" />,
-        onClick: () =>
-          handleOpenRanking({
-            id: `EXPEDITIONS_GC_${gc.id}`,
-            category: 'EXPEDITIONS_GC',
-            gcId: gc.id,
-            title: `RANKING EXPEDICIONES // ${String(gc.name).toUpperCase()}`,
+  const primaryCluster = clusters[0];
+  const cardSpecs: Array<
+    SelectedRankingSpec & { subtitle: string; icon: React.ReactNode }
+  > = [
+    {
+      id: 'DOMINATION_POINTS',
+      category: 'DOMINATION_POINTS',
+      title: 'DOMINATION POINTS',
+      subtitle: 'CLASIFICACIÓN PVP Y PUNTOS DE SOBERANÍA ESTELAR',
+      metricLabel: 'PUNTOS',
+      accent: 'red',
+      badge: 'PVP',
+      icon: <Swords className="w-4 h-4" />,
+    },
+    ...(primaryCluster
+      ? [
+          {
+            id: `EXPEDITIONS_GC_${primaryCluster.id}`,
+            category: 'EXPEDITIONS_GC' as RankingCategory,
+            gcId: primaryCluster.id,
+            title: `EXPEDICIONES // ${String(primaryCluster.name).toUpperCase()}`,
+            subtitle: `TOTAL DE EXPEDICIONES COMPLETADAS EN ${String(primaryCluster.name).toUpperCase()}`,
             metricLabel: 'EXPEDICIONES',
-          }),
-      })),
-      {
-        id: 'MOST_SHIPS',
-        title: 'MÁS NAVES',
-        subtitle: 'Flotas con mayor cantidad de naves activas en hangar',
-        badge: 'FLOTA',
-        accent: 'amber',
-        icon: <Zap className="w-5 h-5" />,
-        onClick: () =>
-          handleOpenRanking({
-            id: 'MOST_SHIPS',
-            category: 'MOST_SHIPS',
-            title: 'RANKING // MÁS NAVES',
-            metricLabel: 'NAVES',
-          }),
-      },
-      {
-        id: 'COMMANDER_LEVEL',
-        title: 'NIVEL DE COMANDANTE',
-        subtitle: 'Comandantes con mayor rango y experiencia acumulada',
-        badge: 'RANGO',
-        accent: 'purple',
-        icon: <Crown className="w-5 h-5" />,
-        onClick: () =>
-          handleOpenRanking({
-            id: 'COMMANDER_LEVEL',
-            category: 'COMMANDER_LEVEL',
-            title: 'RANKING // NIVEL DE COMANDANTE',
-            metricLabel: 'NIVEL',
-          }),
-      },
-      {
-        id: 'COMMANDER_POW',
-        title: 'POW DEL COMANDANTE',
-        subtitle: 'Índice total de poder militar y económico galáctico',
-        badge: 'POWER',
-        accent: 'emerald',
-        icon: <Trophy className="w-5 h-5" />,
-        onClick: () =>
-          handleOpenRanking({
-            id: 'COMMANDER_POW',
-            category: 'COMMANDER_POW',
-            title: 'RANKING // POW DEL COMANDANTE',
-            metricLabel: 'POW',
-          }),
-      },
-    ];
+            accent: 'cyan' as const,
+            badge: String(primaryCluster.name).slice(0, 2).toUpperCase(),
+            icon: <Rocket className="w-4 h-4" />,
+          },
+        ]
+      : []),
+    {
+      id: 'MOST_SHIPS',
+      category: 'MOST_SHIPS',
+      title: 'MÁS NAVES',
+      subtitle: 'FLOTAS CON MAYOR CANTIDAD DE NAVES ACTIVAS EN HANGAR',
+      metricLabel: 'NAVES',
+      accent: 'amber',
+      badge: 'FLOTA',
+      icon: <Zap className="w-4 h-4" />,
+    },
+    {
+      id: 'COMMANDER_LEVEL',
+      category: 'COMMANDER_LEVEL',
+      title: 'NIVEL DE COMANDANTE',
+      subtitle: 'COMANDANTES CON MAYOR RANGO Y EXPERIENCIA ACUMULADA',
+      metricLabel: 'NIVEL',
+      accent: 'purple',
+      badge: 'RANGO',
+      icon: <Crown className="w-4 h-4" />,
+    },
+    {
+      id: 'COMMANDER_POW',
+      category: 'COMMANDER_POW',
+      title: 'POW DEL COMANDANTE',
+      subtitle: 'ÍNDICE TOTAL DE PODER MILITAR Y ECONÓMICO GALÁCTICO',
+      metricLabel: 'POW',
+      accent: 'emerald',
+      badge: 'POWER',
+      icon: <Trophy className="w-4 h-4" />,
+    },
+  ];
 
-    return list;
-  }, [clusters]);
+  const accentClasses = {
+    red: {
+      card: 'border-rose-500/45 bg-gradient-to-br from-[#230912]/90 via-[#080c14] to-[#04070d]',
+      icon: 'border-rose-400/60 bg-rose-950/60 text-rose-300',
+      title: 'text-rose-200',
+      badge: 'border-rose-400/50 bg-rose-950/80 text-rose-200',
+      bar: 'border-rose-500',
+      link: 'text-rose-300',
+    },
+    cyan: {
+      card: 'border-cyan-500/45 bg-gradient-to-br from-[#062229]/90 via-[#080c14] to-[#04070d]',
+      icon: 'border-cyan-400/60 bg-cyan-950/60 text-cyan-300',
+      title: 'text-cyan-200',
+      badge: 'border-cyan-400/50 bg-cyan-950/80 text-cyan-200',
+      bar: 'border-cyan-400',
+      link: 'text-cyan-300',
+    },
+    amber: {
+      card: 'border-amber-500/45 bg-gradient-to-br from-[#241907]/90 via-[#080c14] to-[#04070d]',
+      icon: 'border-amber-400/60 bg-amber-950/60 text-amber-300',
+      title: 'text-amber-200',
+      badge: 'border-amber-400/50 bg-amber-950/80 text-amber-200',
+      bar: 'border-amber-400',
+      link: 'text-amber-300',
+    },
+    purple: {
+      card: 'border-purple-500/45 bg-gradient-to-br from-[#190b29]/90 via-[#080c14] to-[#04070d]',
+      icon: 'border-purple-400/60 bg-purple-950/60 text-purple-300',
+      title: 'text-purple-200',
+      badge: 'border-purple-400/50 bg-purple-950/80 text-purple-200',
+      bar: 'border-purple-400',
+      link: 'text-purple-300',
+    },
+    emerald: {
+      card: 'border-emerald-500/45 bg-gradient-to-br from-[#06211a]/90 via-[#080c14] to-[#04070d]',
+      icon: 'border-emerald-400/60 bg-emerald-950/60 text-emerald-300',
+      title: 'text-emerald-200',
+      badge: 'border-emerald-400/50 bg-emerald-950/80 text-emerald-200',
+      bar: 'border-emerald-400',
+      link: 'text-emerald-300',
+    },
+  };
 
   return (
-    <div className="w-full h-full max-h-full flex flex-col overflow-hidden">
-      <GalaxyFrame
-        className="w-full max-w-7xl mx-auto h-full max-h-full flex flex-col min-h-0 font-mono text-left select-none text-white"
-        innerPadding="p-2.5 sm:p-4 h-full flex flex-col min-h-0"
-      >
-        <div className="flex flex-col gap-3 h-full min-h-0 flex-1 overflow-hidden">
-          {/* CABECERA */}
-          <div className="w-full bg-[#05080c]/95 border border-amber-500/35 p-3 rounded-xl flex flex-wrap items-center justify-between gap-2 shrink-0 shadow-[0_0_20px_rgba(245,158,11,0.12)]">
-            <div className="flex items-center gap-3">
-              {onBack && (
-                <button
-                  onClick={() => {
-                    playSfx(440);
-                    onBack();
-                  }}
-                  className="p-1.5 bg-cyan-950/60 hover:bg-cyan-900/70 border border-cyan-500/40 text-cyan-300 rounded-lg cursor-pointer transition-all active:scale-95"
-                  title="Volver al Hub Central"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                </button>
-              )}
-              <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-400/50 text-amber-300">
-                <Trophy className="w-5 h-5" />
-              </div>
-              <div>
-                <span className="text-[8px] text-amber-400 font-bold tracking-widest uppercase block">
-                  REGISTRO OFICIAL DE LA GALAXIA // CARGA BAJO DEMANDA
-                </span>
-                <h1 className="text-sm sm:text-base font-black tracking-widest text-white uppercase">
-                  RANKINGS & CLASIFICACIÓN GALÁCTICA
-                </h1>
-              </div>
-            </div>
-
-            <div className="text-[8.5px] text-zinc-400 uppercase bg-black/60 border border-cyan-950 px-3 py-1.5 rounded-lg">
-              {isLoadingClusters ? 'CARGANDO CLÚSTERES...' : `${cards.length} CATEGORÍAS DISPONIBLES`}
-            </div>
+    <div className="w-full h-full max-h-full flex flex-col overflow-y-auto p-2 sm:p-3 custom-scrollbar font-mono text-left select-none text-white bg-[#03070d]">
+      {/* CABECERA ESTILO SEGUNDA IMAGEN */}
+      <div className="bg-[#050c15] border border-cyan-500/35 rounded-lg p-3 mb-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5">
+          {onBack && (
+            <button
+              type="button"
+              onClick={() => {
+                playSfx(440);
+                onBack();
+              }}
+              className="w-7 h-7 rounded bg-[#071522] border border-amber-400/50 text-amber-300 hover:border-amber-300 flex items-center justify-center cursor-pointer shrink-0"
+              title="Volver"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          )}
+          <div className="w-8 h-8 rounded bg-amber-950/60 border border-amber-400/50 text-amber-300 flex items-center justify-center shrink-0">
+            <Trophy className="w-4 h-4" />
           </div>
-
-          {/* GRILLA DE TARJETAS DE RANKINGS */}
-          <div className="flex-1 min-h-0 overflow-y-auto pr-1 custom-scrollbar">
-            <ResourceCardsGrid items={cards} className="pb-2" />
+          <div>
+            <div className="text-[8px] tracking-[0.2em] text-zinc-400 uppercase leading-none">
+              REGISTRO OFICIAL DE LA GALAXIA // CLASIFICACIÓN EN TIEMPO REAL
+            </div>
+            <h1 className="text-sm sm:text-base font-black tracking-[0.14em] text-cyan-200 uppercase mt-0.5 leading-tight">
+              RANKINGS &amp; CLASIFICACIÓN GALÁCTICA
+            </h1>
           </div>
         </div>
-      </GalaxyFrame>
 
-      {/* MODAL DE DETALLE DEL RANKING */}
+        <button
+          type="button"
+          onClick={() => {
+            playSfx(660);
+            loadRankingsOverview();
+          }}
+          className="px-3 py-1 rounded bg-[#071824] border border-cyan-400/50 text-[9px] font-black tracking-widest text-cyan-200 uppercase cursor-pointer hover:border-cyan-300 shrink-0"
+        >
+          {isLoadingCards ? 'SINCRONIZANDO...' : `${cardSpecs.length} CATEGORÍAS DISPONIBLES`}
+        </button>
+      </div>
+
+      {/* GRILLA 3x2 CON 5 TARJETAS Y ESPACIO RESERVADO */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 flex-1">
+        {cardSpecs.map((spec) => {
+          const theme = accentClasses[spec.accent];
+          const rows = previewMap[spec.id] || [];
+          const myRow = currentUserId
+            ? rows.find((r) => String(r.user_id) === String(currentUserId))
+            : undefined;
+
+          return (
+            <div
+              key={spec.id}
+              onClick={() => handleOpenRanking(spec)}
+              className={`rounded-lg border p-3.5 flex flex-col justify-between gap-2.5 cursor-pointer transition-all hover:brightness-110 ${theme.card}`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div
+                      className={`w-7 h-7 rounded border flex items-center justify-center shrink-0 ${theme.icon}`}
+                    >
+                      {spec.icon}
+                    </div>
+                    <h2
+                      className={`text-xs sm:text-sm font-black uppercase tracking-wider truncate ${theme.title}`}
+                    >
+                      {spec.title}
+                    </h2>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded border text-[8px] font-black uppercase shrink-0 ${theme.badge}`}
+                  >
+                    {spec.badge}
+                  </span>
+                </div>
+
+                <p className="text-[8px] text-zinc-400 uppercase truncate">
+                  {spec.subtitle}
+                </p>
+              </div>
+
+              <div className="space-y-1.5 my-1">
+                {rows.length === 0 ? (
+                  <div className="py-5 text-center text-[8.5px] text-zinc-500 uppercase bg-black/40 rounded border border-white/5">
+                    {isLoadingCards ? 'CARGANDO...' : 'SIN REGISTROS EN SERVIDOR'}
+                  </div>
+                ) : (
+                  rows.slice(0, 3).map((entry) => {
+                    const rankBadgeColor =
+                      entry.rank === 1
+                        ? 'text-amber-300'
+                        : entry.rank === 2
+                        ? 'text-zinc-300'
+                        : 'text-amber-500';
+                    return (
+                      <div
+                        key={`${spec.id}-${entry.user_id}-${entry.rank}`}
+                        className={`bg-black/65 border-l-2 ${theme.bar} px-2.5 py-1.5 rounded-r flex items-center justify-between gap-2 text-[9.5px]`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={`font-black shrink-0 ${rankBadgeColor}`}>
+                            #{entry.rank}
+                          </span>
+                          <span className="font-bold text-white uppercase truncate">
+                            {entry.commander_name}
+                          </span>
+                        </div>
+                        <span className="font-black text-white shrink-0">
+                          {Number(entry.score || 0).toLocaleString()}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="pt-1.5 border-t border-white/10 flex items-center justify-between text-[8.5px] font-bold uppercase">
+                <span className="text-zinc-400">
+                  {myRow ? `TU POSICIÓN #${myRow.rank}` : 'CONSULTAR CLASIFICACIÓN'}
+                </span>
+                <span className={`font-black ${theme.link}`}>VER RANKING ›</span>
+              </div>
+            </div>
+          );
+        })}
+
+        <div className="rounded-lg border border-white/10 bg-[#040911]/80 p-3.5 flex items-center justify-center text-[9px] tracking-[0.2em] text-zinc-600 uppercase">
+          // PRÓXIMAMENTE
+        </div>
+      </div>
+
+      {/* MODAL DE CLASIFICACIÓN COMPLETA */}
       <AnimatePresence>
         {activeRanking && (
           <div className="fixed inset-0 z-[10000] bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 font-mono">
@@ -231,7 +382,6 @@ export const RankingsView: React.FC<RankingsViewProps> = ({
               transition={{ duration: 0.2, ease: 'easeOut' }}
               className="w-full max-w-2xl max-h-[85vh] bg-[#05080c] border border-cyan-500/50 rounded-xl shadow-[0_0_40px_rgba(6,182,212,0.22)] flex flex-col overflow-hidden"
             >
-              {/* Header del Modal */}
               <div className="p-3 sm:p-4 border-b border-cyan-950 bg-[#020508] flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
@@ -244,14 +394,12 @@ export const RankingsView: React.FC<RankingsViewProps> = ({
                     playSfx(440);
                     setActiveRanking(null);
                   }}
-                  className="p-1.5 rounded-lg bg-zinc-900 hover:bg-red-950/70 border border-zinc-700 hover:border-red-500/60 text-zinc-300 hover:text-red-300 cursor-pointer transition-all"
-                  title="Cerrar"
+                  className="p-1.5 rounded-lg bg-zinc-900 hover:bg-red-950/70 border border-zinc-700 text-zinc-300 hover:text-red-300 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              {/* Cuerpo del Modal */}
               <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-2 custom-scrollbar">
                 {isLoadingDetail ? (
                   <div className="py-12 flex flex-col items-center justify-center gap-2 text-cyan-300 text-xs uppercase">
@@ -267,74 +415,48 @@ export const RankingsView: React.FC<RankingsViewProps> = ({
                     NO HAY REGISTROS DISPONIBLES PARA ESTA CATEGORÍA TODAVÍA
                   </div>
                 ) : (
-                  rankingRows.map((entry) => {
-                    const isTop1 = entry.rank === 1;
-                    const isTop2 = entry.rank === 2;
-                    const isTop3 = entry.rank === 3;
-                    const rankColor = isTop1
-                      ? 'bg-amber-500/20 border-amber-400 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.3)]'
-                      : isTop2
-                      ? 'bg-slate-400/20 border-slate-300 text-slate-200'
-                      : isTop3
-                      ? 'bg-orange-500/20 border-orange-400 text-orange-300'
-                      : 'bg-zinc-900/90 border-zinc-700 text-zinc-400';
-
-                    return (
-                      <div
-                        key={`${entry.user_id}-${entry.rank}`}
-                        className={`p-2.5 sm:p-3 rounded-lg border flex items-center justify-between gap-3 ${
-                          isTop1
-                            ? 'bg-amber-950/20 border-amber-500/50'
-                            : isTop2
-                            ? 'bg-slate-900/35 border-slate-500/40'
-                            : isTop3
-                            ? 'bg-orange-950/20 border-orange-500/40'
-                            : 'bg-black/60 border-cyan-950/70'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className={`w-8 h-8 rounded-lg border flex items-center justify-center text-xs font-black shrink-0 ${rankColor}`}
-                          >
-                            #{entry.rank}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="text-xs sm:text-sm font-black text-white uppercase truncate flex items-center gap-1.5">
-                              {isTop1 && <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
-                              <span className="truncate">{entry.commander_name}</span>
-                            </div>
-                            {entry.secondary_label && (
-                              <div className="text-[8.5px] text-zinc-400 uppercase truncate">
-                                {entry.secondary_label}
-                              </div>
-                            )}
+                  rankingRows.map((entry) => (
+                    <div
+                      key={`${entry.user_id}-${entry.rank}`}
+                      className="p-2.5 sm:p-3 rounded-lg border border-cyan-950/70 bg-black/60 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-8 h-8 rounded-lg border border-cyan-500/40 bg-cyan-950/50 text-cyan-200 flex items-center justify-center text-xs font-black shrink-0">
+                          #{entry.rank}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-black text-white uppercase truncate">
+                            {entry.commander_name}
                           </div>
-                        </div>
-
-                        <div className="text-right shrink-0">
-                          <span className="text-[7.5px] text-zinc-500 uppercase block">
-                            {activeRanking.metricLabel}
-                          </span>
-                          <span className="text-xs sm:text-sm font-black text-cyan-300">
-                            {entry.score.toLocaleString()}
-                          </span>
+                          {entry.secondary_label && (
+                            <div className="text-[8.5px] text-zinc-400 uppercase truncate">
+                              {entry.secondary_label}
+                            </div>
+                          )}
                         </div>
                       </div>
-                    );
-                  })
+                      <div className="text-right shrink-0">
+                        <span className="text-[7.5px] text-zinc-500 uppercase block">
+                          {activeRanking.metricLabel}
+                        </span>
+                        <span className="text-xs sm:text-sm font-black text-cyan-300">
+                          {Number(entry.score || 0).toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+                  ))
                 )}
               </div>
 
-              {/* Footer del Modal */}
               <div className="p-3 border-t border-cyan-950 bg-[#020508] flex justify-end shrink-0">
                 <button
                   onClick={() => {
                     playSfx(440);
                     setActiveRanking(null);
                   }}
-                  className="px-5 py-2 rounded-lg bg-cyan-950/80 hover:bg-cyan-900/90 border border-cyan-500/50 text-cyan-200 text-[10px] font-black uppercase tracking-wider cursor-pointer transition-all"
+                  className="px-5 py-2 rounded-lg bg-cyan-950/80 hover:bg-cyan-900/90 border border-cyan-500/50 text-cyan-200 text-[10px] font-black uppercase tracking-wider cursor-pointer"
                 >
-                  VOLVER A LAS TARJETAS
+                  CERRAR
                 </button>
               </div>
             </motion.div>

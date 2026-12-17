@@ -1,8 +1,48 @@
 import { supabase } from '../lib/supabase';
+import { isDevPreviewEnabled } from '../lib/devPreview';
 
 // ============================================================================
 // ESTRUCTURAS E INTERFACES DEL SERVICIO DE MINERÍA Y C.A.N.
 // ============================================================================
+
+export interface Block2SkillModifierSummary {
+  id: string;
+  key: string;
+  category: string;
+  target_stat: string;
+  modifier_value: number;
+  timing: string;
+  description: string;
+}
+
+export interface Block2EconomyAndTravelTelemetry {
+  source: 'RPC' | 'FALLBACK';
+  production_per_hour: {
+    metal: number;
+    crystal: number;
+    deuterium: number;
+    dark_matter: number;
+  };
+  storage_caps: {
+    metal: number;
+    crystal: number;
+    deuterium: number;
+    dark_matter: number;
+  };
+  cargo_boost_rate: number;
+  energy: {
+    generated: number;
+    required: number;
+    balance: number;
+    efficiency_factor: number;
+  };
+  travel: {
+    travel_speed_boost_rate: number;
+    travel_time_reduction_rate: number;
+    timing_rule: string;
+  };
+  active_skill_modifiers: Block2SkillModifierSummary[];
+}
 
 export interface MiningDrop {
   type: 'RESOURCE' | 'CURRENCY' | 'BLUEPRINT' | 'ASTROBOT';
@@ -142,6 +182,10 @@ const BASE_STORAGE = {
 // ── CACHÉ EN MEMORIA PARA CATÁLOGOS SEMILLA (CERO EGRESS REPETIDO) ──
 let seedShipsCache: Map<string, any> | null = null;
 let seedToolsCache: Map<string, any> | null = null;
+let miningExpColFallbackActive = false;
+let userShipsColFallbackActive = false;
+let block2SkillsUnavailable = false;
+let block2SkillsCache: Block2SkillModifierSummary[] | null = null;
 
 // ============================================================================
 // MOTOR MAESTRO MINING SERVICE
@@ -529,19 +573,20 @@ export const miningService = {
   async fetchActiveMiningExpeditions(userId: string): Promise<ActiveMiningExpedition[]> {
     if (!userId) return [];
     try {
-      // 1. Intento con proyección extendida
-      const { data, error } = await supabase
-        .from('active_expeditions')
-        .select(ACTIVE_EXPEDITIONS_MINING_COLUMNS)
-        .eq('user_id', userId)
-        .neq('status', 'CLAIMED')
-        .order('launch_time', { ascending: false });
+      // 1. Intento con proyección extendida (solo si no falló previamente en esta sesión)
+      if (!miningExpColFallbackActive) {
+        const { data, error } = await supabase
+          .from('active_expeditions')
+          .select(ACTIVE_EXPEDITIONS_MINING_COLUMNS)
+          .eq('user_id', userId)
+          .neq('status', 'CLAIMED')
+          .order('launch_time', { ascending: false });
 
-      if (!error && Array.isArray(data)) {
-        return data as ActiveMiningExpedition[];
+        if (!error && Array.isArray(data)) {
+          return data as ActiveMiningExpedition[];
+        }
+        miningExpColFallbackActive = true;
       }
-
-      console.warn('[MINING] Fallo en proyección extendida de active_expeditions (400), aplicando fallback seguro:', error?.message);
 
       // 2. Fallback limpio y sin bucles con columnas básicas
       const BASIC_COLS = 'id, user_id, fleet_name, sector_name, galaxy_cluster, status, launch_time, estimated_return_time, ship_id, tool_id, equipped_assets, is_claimed';
@@ -549,23 +594,25 @@ export const miningService = {
         .from('active_expeditions')
         .select(BASIC_COLS)
         .eq('user_id', userId)
-        .neq('status', 'CLAIMED')
-        .order('launch_time', { ascending: false });
+        .neq('status', 'CLAIMED');
 
       if (!fallbackError && Array.isArray(fallbackData)) {
-        return fallbackData as ActiveMiningExpedition[];
+        return [...fallbackData].sort((a: any, b: any) =>
+          new Date(b?.launch_time || b?.estimated_return_time || 0).getTime() -
+          new Date(a?.launch_time || a?.estimated_return_time || 0).getTime()
+        ) as ActiveMiningExpedition[];
       }
 
       // 3. Fallback núcleo mínimo garantizado por la migración base
-      const CORE_COLS = 'id, user_id, sector_name, status, launch_time, estimated_return_time';
+      const CORE_COLS = 'id, user_id, sector_name, status, estimated_return_time';
       const { data: coreData } = await supabase
         .from('active_expeditions')
         .select(CORE_COLS)
-        .eq('user_id', userId)
-        .neq('status', 'CLAIMED')
-        .order('launch_time', { ascending: false });
+        .eq('user_id', userId);
 
-      return (coreData as ActiveMiningExpedition[]) || [];
+      return ((coreData as ActiveMiningExpedition[]) || []).filter(
+        (exp: any) => String(exp?.status || '').toUpperCase() !== 'CLAIMED'
+      );
     } catch (err) {
       console.warn('[MINING] Excepción en fetchActiveMiningExpeditions:', err);
       return [];
@@ -626,21 +673,24 @@ export const miningService = {
   async fetchUserShipsRaw(userId: string): Promise<any[]> {
     if (!userId) return [];
     try {
-      const SAFE_SHIP_COLS =
-        'id, user_id, ship_id, id_ship, ship_name, name_ship, name, on_air, health, max_health, percentage_health, level, current_level, rarity, ship_role, role, image_url, image, icon_url';
-      const { data, error } = await supabase
-        .from('user_ships')
-        .select(SAFE_SHIP_COLS)
-        .eq('user_id', userId);
+      if (!userShipsColFallbackActive) {
+        const SAFE_SHIP_COLS =
+          'id, user_id, ship_id, id_ship, on_air, health, current_level, id_destroyed';
+        const { data, error } = await supabase
+          .from('user_ships')
+          .select(SAFE_SHIP_COLS)
+          .eq('user_id', userId);
 
-      if (!error && Array.isArray(data)) {
-        return data;
+        if (!error && Array.isArray(data)) {
+          return data;
+        }
+        userShipsColFallbackActive = true;
       }
 
-      // Fallback a columnas mínimas
+      // Fallback a columnas mínimas garantizadas
       const { data: fallbackData } = await supabase
         .from('user_ships')
-        .select('id, user_id, ship_id, id_ship, on_air, current_level, quantity')
+        .select('id, user_id, ship_id, id_ship, on_air')
         .eq('user_id', userId);
 
       return fallbackData || [];
@@ -750,5 +800,168 @@ export const miningService = {
     return await supabase.rpc('claim_mining_expedition_secure', {
       p_expedition_id: expeditionId,
     });
+  },
+
+  /**
+   * ⚡ Bloque 2: Telemetría económica, almacén, energía y viaje (_gd_compute_economy_and_travel + matrix_skills_registry/seed_skills)
+   */
+  async fetchEconomyAndTravelTelemetry(
+    userId?: string | null
+  ): Promise<Block2EconomyAndTravelTelemetry> {
+    const defaultTelemetry: Block2EconomyAndTravelTelemetry = {
+      source: 'FALLBACK',
+      production_per_hour: { metal: 0, crystal: 0, deuterium: 0, dark_matter: 0 },
+      storage_caps: { metal: 10000, crystal: 10000, deuterium: 5000, dark_matter: 1000 },
+      cargo_boost_rate: 0,
+      energy: { generated: 0, required: 0, balance: 0, efficiency_factor: 1 },
+      travel: {
+        travel_speed_boost_rate: 0,
+        travel_time_reduction_rate: 0,
+        timing_rule: 'Al final',
+      },
+      active_skill_modifiers: [],
+    };
+
+    if (isDevPreviewEnabled()) {
+      return defaultTelemetry;
+    }
+
+    let resolvedUserId = userId || null;
+    if (!resolvedUserId) {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        resolvedUserId = session?.user?.id || null;
+      } catch {
+        resolvedUserId = null;
+      }
+    }
+
+    if (!resolvedUserId) {
+      return defaultTelemetry;
+    }
+
+    const extractTimingFromDescription = (desc?: string | null): string => {
+      const text = String(desc || '').trim();
+      if (!text) return 'Al final';
+      const lower = text.toLowerCase();
+      if (lower.includes('al inicio') || lower.includes('inicio')) return 'Al inicio';
+      if (lower.includes('por ciclo') || lower.includes('cada ciclo')) return 'Por ciclo';
+      if (lower.includes('pasivo') || lower.includes('permanente')) return 'Permanente';
+      return 'Al final';
+    };
+
+    // 1. Cargar y cachear modificadores relevantes del Bloque 2 desde matrix_skills_registry / seed_skills
+    let skillModifiers: Block2SkillModifierSummary[] = block2SkillsCache || [];
+    if (!block2SkillsCache && !block2SkillsUnavailable) {
+      try {
+        const collected: Block2SkillModifierSummary[] = [];
+        const isBlock2Relevant = (cat: string, stat: string, desc: string) => {
+          const hay = `${cat} ${stat} ${desc}`.toLowerCase();
+          return (
+            hay.includes('min') ||
+            hay.includes('prod') ||
+            hay.includes('metal') ||
+            hay.includes('crystal') ||
+            hay.includes('cristal') ||
+            hay.includes('deuter') ||
+            hay.includes('dark') ||
+            hay.includes('storage') ||
+            hay.includes('almacen') ||
+            hay.includes('cargo') ||
+            hay.includes('carga') ||
+            hay.includes('energ') ||
+            hay.includes('travel') ||
+            hay.includes('viaje') ||
+            hay.includes('speed') ||
+            hay.includes('velocidad')
+          );
+        };
+
+        const { data: regData, error: regErr } = await supabase
+          .from('matrix_skills_registry')
+          .select('id, skill_key, category, target_stat, modifier_value, description')
+          .limit(100);
+
+        if (!regErr && Array.isArray(regData)) {
+          regData.forEach((r: any) => {
+            const cat = String(r?.category || '');
+            const stat = String(r?.target_stat || '');
+            const desc = String(r?.description || '');
+            if (isBlock2Relevant(cat, stat, desc)) {
+              collected.push({
+                id: String(r.id),
+                key: String(r.skill_key || r.id),
+                category: cat,
+                target_stat: stat,
+                modifier_value: Number(r?.modifier_value ?? 0),
+                timing: extractTimingFromDescription(desc),
+                description: desc,
+              });
+            }
+          });
+        } else {
+          const { data: seedData, error: seedErr } = await supabase
+            .from('seed_skills')
+            .select('id, code, name, category, effect_type, effect_value, description')
+            .limit(100);
+
+          if (!seedErr && Array.isArray(seedData)) {
+            seedData.forEach((s: any) => {
+              const cat = String(s?.category || '');
+              const stat = String(s?.effect_type || s?.name || '');
+              const desc = String(s?.description || '');
+              if (isBlock2Relevant(cat, stat, desc)) {
+                collected.push({
+                  id: String(s.id),
+                  key: String(s.code || s.name || s.id),
+                  category: cat,
+                  target_stat: stat,
+                  modifier_value: Number(s?.effect_value ?? 0),
+                  timing: extractTimingFromDescription(desc),
+                  description: desc,
+                });
+              }
+            });
+          } else if (regErr && seedErr) {
+            block2SkillsUnavailable = true;
+          }
+        }
+
+        block2SkillsCache = collected;
+        skillModifiers = collected;
+      } catch {
+        block2SkillsUnavailable = true;
+      }
+    }
+
+    // 2. Calcular telemetría económica/viaje en memoria desde modificadores de matrix_skills_registry / seed_skills (sin RPC 404)
+    let travelSpeedBoostRate = 0;
+    let travelTimeReductionRate = 0;
+    let cargoBoostRate = 0;
+
+    skillModifiers.forEach((m) => {
+      const hay = `${m.key} ${m.category} ${m.target_stat} ${m.description}`.toLowerCase();
+      const val = Number(m.modifier_value || 0);
+      if (val <= 0) return;
+      const rate = val > 1 ? val / 100 : val;
+      if (hay.includes('speed') || hay.includes('velocidad')) {
+        travelSpeedBoostRate += rate;
+      } else if (hay.includes('travel') || hay.includes('viaje') || hay.includes('time')) {
+        travelTimeReductionRate += rate;
+      } else if (hay.includes('cargo') || hay.includes('carga') || hay.includes('storage') || hay.includes('almacen')) {
+        cargoBoostRate += rate;
+      }
+    });
+
+    return {
+      ...defaultTelemetry,
+      cargo_boost_rate: cargoBoostRate,
+      travel: {
+        travel_speed_boost_rate: travelSpeedBoostRate,
+        travel_time_reduction_rate: Math.min(0.75, travelTimeReductionRate),
+        timing_rule: 'Al final',
+      },
+      active_skill_modifiers: skillModifiers,
+    };
   }
 };

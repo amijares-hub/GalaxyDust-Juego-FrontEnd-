@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Eye, Settings, X, Bell, Lock, Gift } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -16,21 +16,26 @@ import { RankingsView } from '../components/RankingsView';
 import { SettingsModal } from '../components/SettingsModal';
 import { GDTutorialOverlay } from '../components/GDTutorialOverlay';
 import { useTutorialStore } from '../store/useTutorialStore';
-import { useAudioEngine } from '../hooks/useAudioEngine';
 import { ChatSystem } from '../components/ChatSystem';
 import { Header } from '../components/Header';
-import { miningService } from '../services/miningService';
+import { miningService, Block2EconomyAndTravelTelemetry } from '../services/miningService';
 import { useNotifications } from '../hooks/useNotifications';
 import { getCachedMediaUrl } from '../lib/assetCache';
 import { CachedImage } from '../components/CachedImage';
 import { MiningView } from '../components/MiningView';
 
-const USER_PROFILES_HUD_COLUMNS = 'id, user_id, power_score, gd_coin, quantum_credit, phantom_coin, halloween_coin, xmas_coin, valentine_coin, metal, crystal, deuterium, dark_matter, omniplate, orichaltron, lunar_fiber, infinite_core, primal_token, xenoplasm, organium, mana, wood, avatar_url, tutorial_step, tutorial_completed';
+const USER_PROFILES_HUD_COLUMNS =
+  'id, gd_coin, quantum_credit, phantom_coin, metal, crystal, deuterium, dark_matter, avatar_url, tutorial_step, tutorial_completed';
+const USER_PROFILES_MINIMAL_COLUMNS = 'id, metal, crystal, deuterium, dark_matter, avatar_url';
 
-const ACTIVE_EXPEDITIONS_HUD_COLUMNS = 'id, user_id, fleet_name, sector_name, status, departure_time, estimated_return_time, duration_hours, risk_factor, fleet_composition, rewards_claimed, progress_percentage';
+const ACTIVE_EXPEDITIONS_HUD_COLUMNS = 'id, user_id, sector_name, status, estimated_return_time';
+
+let homepageProfileFallbackLevel = 0;
+let homepageExpFallbackLevel = 0;
 
 const GAME_ASSETS = {
-  background: "https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Assets%20para%20la%20Pagina%20Web/Background%20(Ambientes%20)/22.jpg",
+  background:
+    'https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Assets%20para%20la%20Pagina%20Web/Background%20(Ambientes%20)/22.jpg',
 };
 
 interface UserProfile {
@@ -55,8 +60,8 @@ interface SectorCard {
   title: string;
   description: string;
   imageSrc: string;
-  targetTab?: "inventory" | "marketplace" | "phantom" | "can" | "mission" | "rankings";
-  targetWindow?: "expeditions" | "alliance" | "profile" | "settings";
+  targetTab?: 'inventory' | 'marketplace' | 'phantom' | 'can' | 'mission' | 'rankings';
+  targetWindow?: 'expeditions' | 'mining' | 'alliance' | 'profile' | 'settings';
 }
 
 interface ToastNotification {
@@ -70,7 +75,8 @@ const isValidUUID = (str?: string | null): boolean => {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str);
 };
 
-const SAFE_FALLBACK_AVATAR = 'https://images.unsplash.com/photo-1566492031773-4f4e44671857?q=80&w=200&auto=format&fit=crop';
+const SAFE_FALLBACK_AVATAR =
+  'https://images.unsplash.com/photo-1566492031773-4f4e44671857?q=80&w=200&auto=format&fit=crop';
 
 const resolveAvatarUrl = (rawUrl?: string): string => {
   if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.trim() === '') {
@@ -105,50 +111,70 @@ const addNotifiedExpeditionId = (userId: string, expId: string) => {
 export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
   const { t } = useTranslation();
 
-  const cards: SectorCard[] = useMemo(() => [
-    { 
-      id: "expedition", 
-      title: t('hub.expedition_title', 'EXPEDICIÓN'), 
-      description: t('hub.expedition_desc', 'Adéntrate en lo desconocido. Explora clústeres, recolecta recursos y domina sectores estelares.'), 
-      imageSrc: "https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Assets%20para%20la%20Pagina%20Web/Background%20(Ambientes%20)/13.jpg", 
-      targetWindow: "expeditions" 
-    },
-    { 
-      id: "alliance", 
-      title: t('hub.alliance_title', 'ALIANZA'), 
-      description: t('hub.alliance_desc', 'Coordina tu flota, expande tu dominio y forja imperios galácticos.'), 
-      imageSrc: "https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Assets%20para%20la%20Pagina%20Web/Background%20(Ambientes%20)/Alliance%20depot.jpg", 
-      targetWindow: "alliance" 
-    },
-    { 
-      id: "market", 
-      title: t('hub.market_title', 'MERCADO'), 
-      description: t('hub.market_desc', 'Comercia cargamentos, aceleradores y tecnología con otros comandantes.'), 
-      imageSrc: "https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Assets%20para%20la%20Pagina%20Web/Background%20(Ambientes%20)/17.jpg", 
-      targetTab: "marketplace" 
-    },
-    { 
-      id: "phantom", 
-      title: t('hub.phantom_title', 'ESTACIÓN PHANTOM'), 
-      description: t('hub.phantom_desc', 'Intercambia cristales del vacío por planos tácticos y prototipos clasificados.'), 
-      imageSrc: "https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Phatom%20Station/Skin%20Original/image%20(18).png", 
-      targetTab: "phantom" 
-    }
-  ], [t]);
+  const isTutorialActive = useTutorialStore((s) => s.isActive);
+  const tutorialStep = useTutorialStore((s) => s.currentStep);
+  const supplyClaimed = useTutorialStore((s) => s.supplyClaimed);
 
-  const [activeTab, setActiveTab] = useState<"home" | "marketplace" | "phantom" | "can" | "inventory" | "mission" | "rankings">("home");
-  const [activeWindow, setActiveWindow] = useState<"home" | "expeditions" | "mining" | "alliance" | "profile" | "settings">("home");
+  const cards: SectorCard[] = useMemo(
+    () => [
+      {
+        id: 'expedition',
+        title: t('hub.expedition_title', 'EXPEDICIÓN'),
+        description: t(
+          'hub.expedition_desc',
+          'Adéntrate en lo desconocido. Explora clústeres, recolecta recursos y domina sectores estelares.'
+        ),
+        imageSrc:
+          'https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Assets%20para%20la%20Pagina%20Web/Background%20(Ambientes%20)/13.jpg',
+        targetWindow: 'expeditions',
+      },
+      {
+        id: 'alliance',
+        title: t('hub.alliance_title', 'ALIANZA'),
+        description: t(
+          'hub.alliance_desc',
+          'Coordina tu flota, expande tu dominio y forja imperios galácticos.'
+        ),
+        imageSrc:
+          'https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Assets%20para%20la%20Pagina%20Web/Background%20(Ambientes%20)/Alliance%20depot.jpg',
+        targetWindow: 'alliance',
+      },
+      {
+        id: 'market',
+        title: t('hub.market_title', 'MERCADO'),
+        description: t(
+          'hub.market_desc',
+          'Comercia cargamentos, aceleradores y tecnología con otros comandantes.'
+        ),
+        imageSrc:
+          'https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Assets%20para%20la%20Pagina%20Web/Background%20(Ambientes%20)/17.jpg',
+        targetTab: 'marketplace',
+      },
+      {
+        id: 'phantom',
+        title: t('hub.phantom_title', 'ESTACIÓN PHANTOM'),
+        description: t(
+          'hub.phantom_desc',
+          'Intercambia cristales del vacío por planos tácticos y prototipos clasificados.'
+        ),
+        imageSrc:
+          'https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Phatom%20Station/Skin%20Original/image%20(18).png',
+        targetTab: 'phantom',
+      },
+    ],
+    [t]
+  );
+
+  const [activeTab, setActiveTab] = useState<
+    'home' | 'marketplace' | 'phantom' | 'can' | 'inventory' | 'mission' | 'rankings'
+  >('home');
+  const [activeWindow, setActiveWindow] = useState<
+    'home' | 'expeditions' | 'mining' | 'alliance' | 'profile' | 'settings'
+  >('home');
 
   const [showFlightsModal, setShowFlightsModal] = useState<boolean>(false);
   const [showNotificationsModal, setShowNotificationsModal] = useState<boolean>(false);
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
-  const [showTutorial, setShowTutorial] = useState<boolean>(() => {
-    try {
-      return !localStorage.getItem('gd_tutorial_completed');
-    } catch {
-      return false;
-    }
-  });
 
   const [currentAvatarUrl, setCurrentAvatarUrl] = useState<string>(user.avatarUrl || '');
   const [utcTime, setUtcTime] = useState<string>(miningService.getFormattedUtcTime());
@@ -159,11 +185,32 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
   const [activeFlights, setActiveFlights] = useState<any[]>([]);
 
   const [power, setPower] = useState(0);
-  const [currencies, setCurrencies] = useState({ gd_coin: 0, quantum_credit: 0, phantom_coin: 0, halloween_coin: 0, xmas_coin: 0, valentine_coin: 0 });
-  const [resources, setResources] = useState({
-    metal: 0, crystal: 0, deuterium: 0, dark_matter: 0, omniplate: 0, orichaltron: 0,
-    lunar_fiber: 0, infinite_core: 0, primal_token: 0, xenoplasm: 0, organium: 0, mana: 0, wood: 0
+  const [currencies, setCurrencies] = useState({
+    gd_coin: 0,
+    quantum_credit: 0,
+    phantom_coin: 0,
+    halloween_coin: 0,
+    xmas_coin: 0,
+    valentine_coin: 0,
   });
+  const [resources, setResources] = useState({
+    metal: 0,
+    crystal: 0,
+    deuterium: 0,
+    dark_matter: 0,
+    omniplate: 0,
+    orichaltron: 0,
+    lunar_fiber: 0,
+    infinite_core: 0,
+    primal_token: 0,
+    xenoplasm: 0,
+    organium: 0,
+    mana: 0,
+    wood: 0,
+  });
+  const [economyTelemetry, setEconomyTelemetry] = useState<Block2EconomyAndTravelTelemetry | null>(
+    null
+  );
 
   const lastFetchTimestampRef = useRef<number>(0);
   const [cachedBgUrl, setCachedBgUrl] = useState<string>(GAME_ASSETS.background);
@@ -173,19 +220,21 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
     getCachedMediaUrl(GAME_ASSETS.background).then((url) => {
       if (isMounted && url) setCachedBgUrl(url);
     });
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const readyFlightsCount = useMemo(() => {
     const nowMs = Date.now();
-    return activeFlights.filter(exp => new Date(exp.estimated_return_time).getTime() <= nowMs).length;
+    return activeFlights.filter((exp) => new Date(exp.estimated_return_time).getTime() <= nowMs)
+      .length;
   }, [activeFlights, utcTime]);
 
   const currentUserIdRef = useRef<string | null>(null);
   const refreshNotificationsRef = useRef(refreshNotifications);
   refreshNotificationsRef.current = refreshNotifications;
 
-  // ── 🛡️ AUTO-LOGOUT TRAS 30 MINUTOS DE INACTIVIDAD ──
   useEffect(() => {
     const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
     let lastActivityTimestamp = Date.now();
@@ -201,7 +250,6 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
 
     const verifyActivityTimeout = async () => {
       if (Date.now() - lastActivityTimestamp >= INACTIVITY_TIMEOUT_MS) {
-        console.warn('[SECURITY] Sesión cerrada automáticamente tras 30 minutos de inactividad.');
         try {
           await supabase.auth.signOut();
         } catch (err) {
@@ -234,20 +282,21 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
     const newToast: ToastNotification = {
       id,
       text,
-      timestamp: new Date().toLocaleTimeString()
+      timestamp: new Date().toLocaleTimeString(),
     };
 
-    setToasts(prev => [newToast, ...prev].slice(0, 4));
+    setToasts((prev) => [newToast, ...prev].slice(0, 4));
 
     setTimeout(() => {
-      setToasts(prev => prev.filter(t => t.id !== id));
+      setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 5500);
 
-    const rawExpId = typeof payloadOrExpId === 'string'
-      ? payloadOrExpId
-      : payloadOrExpId && typeof payloadOrExpId === 'object'
-      ? (payloadOrExpId.expedition_id || payloadOrExpId.expId)
-      : null;
+    const rawExpId =
+      typeof payloadOrExpId === 'string'
+        ? payloadOrExpId
+        : payloadOrExpId && typeof payloadOrExpId === 'object'
+        ? payloadOrExpId.expedition_id || payloadOrExpId.expId
+        : null;
 
     const validExpId = isValidUUID(rawExpId) ? rawExpId : null;
     if (!validExpId) return;
@@ -265,25 +314,30 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
 
       if (existingLog) return;
 
-      const title = typeof payloadOrExpId === 'object' && payloadOrExpId?.title
-        ? payloadOrExpId.title
-        : 'COMUNICADO OFICIAL';
-      const eventType = typeof payloadOrExpId === 'object' && (payloadOrExpId?.event_type || payloadOrExpId?.category)
-        ? (payloadOrExpId.event_type || payloadOrExpId.category)
-        : 'EXPEDITION';
-      const rewardsPayload = typeof payloadOrExpId === 'object' && payloadOrExpId?.rewards
-        ? payloadOrExpId.rewards
-        : {};
+      const title =
+        typeof payloadOrExpId === 'object' && payloadOrExpId?.title
+          ? payloadOrExpId.title
+          : 'COMUNICADO OFICIAL';
+      const eventType =
+        typeof payloadOrExpId === 'object' && (payloadOrExpId?.event_type || payloadOrExpId?.category)
+          ? payloadOrExpId.event_type || payloadOrExpId.category
+          : 'EXPEDITION';
+      const rewardsPayload =
+        typeof payloadOrExpId === 'object' && payloadOrExpId?.rewards
+          ? payloadOrExpId.rewards
+          : {};
 
-      await supabase.from('expedition_logs').insert([{
-        user_id: authUserId,
-        expedition_id: validExpId,
-        event_type: eventType,
-        title: title,
-        message: text,
-        rewards_looted: rewardsPayload,
-        is_read: false
-      }]);
+      await supabase.from('expedition_logs').insert([
+        {
+          user_id: authUserId,
+          expedition_id: validExpId,
+          event_type: eventType,
+          title,
+          message: text,
+          rewards_looted: rewardsPayload,
+          is_read: false,
+        },
+      ]);
 
       refreshNotificationsRef.current?.();
     } catch (err: any) {
@@ -292,7 +346,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
   };
 
   const removeToast = (id: string) => {
-    setToasts(prev => prev.filter(t => t.id !== id));
+    setToasts((prev) => prev.filter((item) => item.id !== id));
   };
 
   useEffect(() => {
@@ -316,7 +370,11 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
         addNotifiedExpeditionId(authUserId, exp.id);
 
         handleTriggerNotification(
-          `🎉 ¡EXPEDICIÓN FINALIZADA! La flota ${exp.fleet_name || 'de expedición'} ha llegado a su destino (${exp.sector_name || 'SC'}). Reclama tus recompensas en Expeditions In Flight.`,
+          `🎉 ¡EXPEDICIÓN FINALIZADA! La flota ${
+            exp.fleet_name || 'de expedición'
+          } ha llegado a su destino (${
+            exp.sector_name || 'SC'
+          }). Reclama tus recompensas en Expeditions In Flight.`,
           { expId: exp.id, category: 'EXPEDITION', title: 'EXPEDICIÓN FINALIZADA' }
         );
       }
@@ -329,38 +387,50 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
     let expeditionsChannel: any;
     let handleProfileRefresh: (() => void) | null = null;
     let handleVisibilityChange: (() => void) | null = null;
+    let handleCloseFlightsModal: (() => void) | null = null;
+    let lastRealtimeProfileMs = 0;
+    let lastRealtimeExpMs = 0;
     let isMounted = true;
 
     const loadUserProfile = async (userId: string) => {
-      let { data: profile } = await supabase
+      const cols =
+        homepageProfileFallbackLevel === 0
+          ? USER_PROFILES_HUD_COLUMNS
+          : USER_PROFILES_MINIMAL_COLUMNS;
+
+      const { data: rawProfile, error: profErr } = await supabase
         .from('user_profiles')
-        .select(USER_PROFILES_HUD_COLUMNS)
-        .eq('user_id', userId)
+        .select(cols)
+        .eq('id', userId)
         .maybeSingle();
 
-      if (!profile) {
-        const { data: profileById } = await supabase
+      let profile: any = rawProfile;
+
+      if (profErr && homepageProfileFallbackLevel === 0) {
+        homepageProfileFallbackLevel = 1;
+        const { data: safeProfile } = await supabase
           .from('user_profiles')
-          .select(USER_PROFILES_HUD_COLUMNS)
+          .select(USER_PROFILES_MINIMAL_COLUMNS)
           .eq('id', userId)
           .maybeSingle();
-        profile = profileById;
+        profile = safeProfile;
       }
 
       if (profile && isMounted) {
         if (profile.avatar_url) {
           const validUrl = resolveAvatarUrl(profile.avatar_url);
           setCurrentAvatarUrl(validUrl);
-          try { localStorage.setItem(`user_avatar_${userId}`, validUrl); } catch {}
+          try {
+            localStorage.setItem(`user_avatar_${userId}`, validUrl);
+          } catch {}
         }
-        setPower(parseFloat(profile.power_score || 0));
         setCurrencies({
           gd_coin: parseFloat(profile.gd_coin || 0),
           quantum_credit: parseFloat(profile.quantum_credit || 0),
           phantom_coin: parseFloat(profile.phantom_coin || 0),
           halloween_coin: parseFloat(profile.halloween_coin || 0),
           xmas_coin: parseFloat(profile.xmas_coin || 0),
-          valentine_coin: parseFloat(profile.valentine_coin || 0)
+          valentine_coin: parseFloat(profile.valentine_coin || 0),
         });
         setResources({
           metal: parseFloat(profile.metal || 0),
@@ -375,37 +445,53 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
           xenoplasm: parseFloat(profile.xenoplasm || 0),
           organium: parseFloat(profile.organium || 0),
           mana: parseFloat(profile.mana || 0),
-          wood: parseFloat(profile.wood || 0)
+          wood: parseFloat(profile.wood || 0),
         });
 
-        // Sincronizar estado del GD Tutorial con user_profiles y estado de Supply Drop
         const hasClaimedSupplyDrop = Boolean(
-          profile.tutorial_step > 0 ||
-          profile.tutorial_completed
+          (profile.tutorial_step && profile.tutorial_step > 0) || profile.tutorial_completed
         );
 
-        useTutorialStore.getState().initTutorial(
-          profile.tutorial_step ?? 0,
-          profile.tutorial_completed ?? false,
-          hasClaimedSupplyDrop
-        );
+        useTutorialStore
+          .getState()
+          .initTutorial(
+            profile.tutorial_step ?? 0,
+            profile.tutorial_completed ?? false,
+            hasClaimedSupplyDrop
+          );
+
+        miningService
+          .fetchEconomyAndTravelTelemetry(userId)
+          .then((tel) => {
+            if (isMounted) setEconomyTelemetry(tel);
+          })
+          .catch(() => {});
       }
     };
 
     const loadActiveExpeditions = async (userId: string) => {
-      const { data: expData } = await supabase
+      if (homepageExpFallbackLevel > 0) return;
+
+      const { data: expData, error: expErr } = await supabase
         .from('active_expeditions')
         .select(ACTIVE_EXPEDITIONS_HUD_COLUMNS)
         .eq('user_id', userId)
         .neq('status', 'CLAIMED');
 
-      if (expData && isMounted) {
+      if (!expErr && expData && isMounted) {
         setActiveFlights(expData);
+        return;
+      }
+
+      if (expErr) {
+        homepageExpFallbackLevel = 1;
       }
     };
 
     const initEngine = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
       const authUser = session?.user;
       if (!authUser || !isMounted) return;
 
@@ -420,28 +506,60 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
       await loadActiveExpeditions(authUser.id);
       lastFetchTimestampRef.current = Date.now();
 
-      const createSafeChannel = async (channelName: string, options: any, callback: () => void) => {
-        const existing = supabase.getChannels().find(ch => ch.topic === channelName || ch.topic === `realtime:${channelName}`);
+      const createSafeChannel = async (
+        channelName: string,
+        options: any,
+        callback: () => void
+      ) => {
+        const existing = supabase
+          .getChannels()
+          .find(
+            (ch) => ch.topic === channelName || ch.topic === `realtime:${channelName}`
+          );
         if (existing) await supabase.removeChannel(existing);
         return supabase.channel(channelName).on('postgres_changes', options, callback).subscribe();
       };
 
       profileChannel = await createSafeChannel(
         `economy_hud_stream_${authUser.id}`,
-        { event: 'UPDATE', schema: 'public', table: 'user_profiles' },
-        () => { if (isMounted) loadUserProfile(authUser.id); }
+        { event: 'UPDATE', schema: 'public', table: 'user_profiles', filter: `id=eq.${authUser.id}` },
+        () => {
+          const now = Date.now();
+          if (isMounted && now - lastRealtimeProfileMs > 10000) {
+            lastRealtimeProfileMs = now;
+            loadUserProfile(authUser.id);
+          }
+        }
       );
 
       expeditionsChannel = await createSafeChannel(
         `active_expeditions_stream_${authUser.id}`,
-        { event: '*', schema: 'public', table: 'active_expeditions', filter: `user_id=eq.${authUser.id}` },
-        () => { if (isMounted) loadActiveExpeditions(authUser.id); }
+        {
+          event: '*',
+          schema: 'public',
+          table: 'active_expeditions',
+          filter: `user_id=eq.${authUser.id}`,
+        },
+        () => {
+          const now = Date.now();
+          if (isMounted && now - lastRealtimeExpMs > 10000) {
+            lastRealtimeExpMs = now;
+            loadActiveExpeditions(authUser.id);
+          }
+        }
       );
 
       logsChannel = await createSafeChannel(
         `expedition_logs_stream_${authUser.id}`,
-        { event: 'INSERT', schema: 'public', table: 'expedition_logs', filter: `user_id=eq.${authUser.id}` },
-        () => { if (isMounted) refreshNotificationsRef.current?.(); }
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'expedition_logs',
+          filter: `user_id=eq.${authUser.id}`,
+        },
+        () => {
+          if (isMounted) refreshNotificationsRef.current?.();
+        }
       );
 
       handleVisibilityChange = () => {
@@ -462,8 +580,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
       window.addEventListener('gd_refresh_profile', handleProfileRefresh);
       window.addEventListener('gd_tutorial_step_advanced', handleProfileRefresh);
 
-      // Auto-cerrar modal de vuelos cuando el tutorial avanza en Fase 3
-      const handleCloseFlightsModal = () => setShowFlightsModal(false);
+      handleCloseFlightsModal = () => setShowFlightsModal(false);
       window.addEventListener('gd_close_flights_modal', handleCloseFlightsModal);
     };
 
@@ -475,7 +592,9 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
         window.removeEventListener('gd_refresh_profile', handleProfileRefresh);
         window.removeEventListener('gd_tutorial_step_advanced', handleProfileRefresh);
       }
-      window.removeEventListener('gd_close_flights_modal', () => setShowFlightsModal(false));
+      if (handleCloseFlightsModal) {
+        window.removeEventListener('gd_close_flights_modal', handleCloseFlightsModal);
+      }
       if (handleVisibilityChange) {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
@@ -486,40 +605,42 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
   }, []);
 
   return (
-    <div 
-      className="game-viewport-lock w-full h-full bg-black flex flex-col items-stretch overflow-hidden bg-cover bg-center bg-no-repeat bg-fixed font-sans select-none text-white relative"
+    <div
+      className="game-viewport-lock w-full h-full bg-[#04080e] flex flex-col items-stretch overflow-hidden bg-cover bg-center bg-no-repeat bg-fixed font-sans select-none text-white relative"
       style={{ backgroundImage: `url('${cachedBgUrl}')` }}
     >
-      <div className="fixed inset-0 bg-black/55 backdrop-blur-[1px] z-0 pointer-events-none" />
+      <div className="fixed inset-0 bg-[#04080e]/60 backdrop-blur-[1px] z-0 pointer-events-none" />
 
-      {/* TOASTS SUPERIORES DERECHA */}
       <div className="fixed top-14 right-4 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none font-mono">
         <AnimatePresence>
-          {toasts.map(toast => (
+          {toasts.map((toast) => (
             <motion.div
               key={toast.id}
-              initial={{ opacity: 0, x: 50, scale: 0.9 }}
+              initial={{ opacity: 0, x: 40, scale: 0.94 }}
               animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: 50, scale: 0.9 }}
-              className="pointer-events-auto bg-[#080d14]/95 border-2 border-cyan-400/80 rounded-xl p-3 shadow-[0_0_20px_rgba(6,182,212,0.4)] backdrop-blur-md flex items-start gap-3 relative text-left"
+              exit={{ opacity: 0, x: 40, scale: 0.94 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="pointer-events-auto aaa-card border-cyan-400/70 rounded-xl p-3 shadow-[0_0_22px_rgba(0,242,255,0.28)] backdrop-blur-md flex items-start gap-3 relative text-left"
             >
-              <div className="p-1.5 bg-cyan-950/80 border border-cyan-500/50 rounded-lg text-cyan-300 shrink-0">
-                <Bell className="w-4 h-4 animate-bounce" />
+              <div className="p-1.5 bg-cyan-950/80 border border-cyan-400/50 rounded-lg text-cyan-300 shrink-0">
+                <Bell className="w-4 h-4" />
               </div>
 
               <div className="flex-1 pr-4">
                 <div className="flex justify-between items-center mb-0.5">
-                  <span className="text-[9px] font-black text-cyan-400 uppercase tracking-widest">ALERTA C.A.N.</span>
-                  <span className="text-[7.5px] text-zinc-500 font-mono">{toast.timestamp}</span>
+                  <span className="text-[9px] font-black text-cyan-300 uppercase tracking-widest">
+                    ALERTA C.A.N.
+                  </span>
+                  <span className="text-[7.5px] text-zinc-400 font-mono">{toast.timestamp}</span>
                 </div>
-                <p className="text-[9.5px] font-bold text-zinc-200 leading-tight uppercase">
+                <p className="text-[9.5px] font-bold text-zinc-100 leading-tight uppercase">
                   {toast.text}
                 </p>
               </div>
 
               <button
                 onClick={() => removeToast(toast.id)}
-                className="absolute top-2 right-2 text-zinc-500 hover:text-white cursor-pointer"
+                className="absolute top-2 right-2 text-zinc-400 hover:text-white cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -528,7 +649,6 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
         </AnimatePresence>
       </div>
 
-      {/* HEADER PRINCIPAL */}
       <Header
         userProfile={{
           ...user,
@@ -553,31 +673,62 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
           xenoplasm: resources.xenoplasm,
           organium: resources.organium,
           mana: resources.mana,
-          wood: resources.wood
+          wood: resources.wood,
         }}
         utcTime={utcTime}
         activeTab={
-          activeTab === 'marketplace' ? 'MARKET' :
-          activeTab === 'phantom' ? 'PHANTOM' :
-          activeTab === 'inventory' ? 'INVENTORY' :
-          activeTab === 'mission' ? 'MISSION' :
-          activeTab === 'rankings' ? 'RANKINGS' :
-          activeTab === 'can' ? 'CAN' :
-          activeWindow === 'expeditions' ? 'EXPEDITIONS' :
-          'MAIN'
+          activeTab === 'marketplace'
+            ? 'MARKET'
+            : activeTab === 'phantom'
+            ? 'PHANTOM'
+            : activeTab === 'inventory'
+            ? 'INVENTORY'
+            : activeTab === 'mission'
+            ? 'MISSION'
+            : activeTab === 'rankings'
+            ? 'RANKINGS'
+            : activeTab === 'can'
+            ? 'CAN'
+            : activeWindow === 'expeditions'
+            ? 'EXPEDITIONS'
+            : 'MAIN'
         }
         onSelectTab={(tab) => {
-          if (tab === 'MAIN') { setActiveTab('home'); setActiveWindow('home'); }
-          else if (tab === 'CAN') { setActiveTab('can'); setActiveWindow('home'); }
-          else if (tab === 'EXPEDITIONS') { setActiveTab('home'); setActiveWindow('expeditions'); }
-          else if (tab === 'MARKET') { setActiveTab('marketplace'); setActiveWindow('home'); }
-          else if (tab === 'PHANTOM') { setActiveTab('phantom'); setActiveWindow('home'); }
-          else if (tab === 'INVENTORY') { setActiveTab('inventory'); setActiveWindow('home'); }
-          else if (tab === 'MISSION') { 
-            // 🔒 Pestaña bloqueada en el Header
-            return; 
+          const normalized = String(tab || '').toUpperCase();
+          if (normalized === 'MAIN' || normalized === 'HOME' || normalized === 'INICIO') {
+            setActiveTab('home');
+            setActiveWindow('home');
+          } else if (normalized === 'CAN' || normalized === 'C.A.N.' || normalized === 'C.A.N') {
+            setActiveTab('can');
+            setActiveWindow('home');
+          } else if (
+            normalized === 'EXPEDITIONS' ||
+            normalized === 'EXPEDITION' ||
+            normalized === 'FLIGHTS'
+          ) {
+            setActiveTab('home');
+            setActiveWindow('expeditions');
+          } else if (normalized === 'MARKET' || normalized === 'MARKETPLACE') {
+            setActiveTab('marketplace');
+            setActiveWindow('home');
+          } else if (normalized === 'PHANTOM' || normalized === 'PHANTOM_STATION') {
+            setActiveTab('phantom');
+            setActiveWindow('home');
+          } else if (normalized === 'INVENTORY' || normalized === 'INVENTARIO') {
+            setActiveTab('inventory');
+            setActiveWindow('home');
+          } else if (
+            normalized === 'MISSION' ||
+            normalized === 'MISSIONS' ||
+            normalized === 'MISION' ||
+            normalized === 'MISIONES'
+          ) {
+            setActiveTab('mission');
+            setActiveWindow('home');
+          } else if (normalized === 'RANKINGS' || normalized === 'RANKING') {
+            setActiveTab('rankings');
+            setActiveWindow('home');
           }
-          else if (tab === 'RANKINGS') { setActiveTab('rankings'); setActiveWindow('home'); }
         }}
         unreadNotificationsCount={unreadCount}
         onOpenNotifications={() => {
@@ -585,23 +736,25 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
           refreshNotifications();
         }}
         onOpenSettings={() => setShowSettingsModal(true)}
-        onOpenProfile={() => { setActiveTab('home'); setActiveWindow('profile'); }}
+        onOpenProfile={() => {
+          setActiveTab('home');
+          setActiveWindow('profile');
+        }}
       />
 
-      {/* BOTONES ACCESO RÁPIDO */}
-      <div 
+      <div
         className="fixed top-14 sm:top-16 flex flex-col items-center gap-1.5 sm:gap-2 z-30 font-mono"
         style={{ right: 'max(6px, env(safe-area-inset-right))' }}
       >
-        <button 
+        <button
           data-tutorial-id="gd-tut-open-flights"
-          onClick={() => setShowFlightsModal(true)} 
-          className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center bg-black/80 text-cyan-400 border border-cyan-500/40 rounded-lg cursor-pointer relative hover:border-cyan-400 transition-all shadow-[0_0_15px_rgba(6,182,212,0.3)]"
+          onClick={() => setShowFlightsModal(true)}
+          className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center bg-[#060d15]/90 text-cyan-300 border border-cyan-500/45 rounded-lg cursor-pointer relative hover:border-cyan-300 transition-all shadow-[0_0_15px_rgba(0,242,255,0.22)]"
           title="Expeditions in Flight"
         >
-          <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400 animate-pulse" />
+          <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300" />
           {readyFlightsCount > 0 ? (
-            <span className="absolute -top-1 -right-1 bg-emerald-500 text-black text-[7.5px] font-black px-1 py-0.2 rounded-full border border-emerald-300 animate-bounce shadow-[0_0_8px_#10b981]">
+            <span className="absolute -top-1 -right-1 bg-emerald-400 text-black text-[7.5px] font-black px-1 py-0.2 rounded-full border border-emerald-200 shadow-[0_0_8px_#10b981]">
               {readyFlightsCount}
             </span>
           ) : activeFlights.length > 0 ? (
@@ -611,55 +764,51 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
           ) : null}
         </button>
 
-        <button 
+        <button
           onClick={() => {
             setShowNotificationsModal(true);
             refreshNotifications();
-          }} 
-          className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center bg-black/80 text-cyan-400 border border-cyan-500/40 rounded-lg cursor-pointer relative hover:border-cyan-400 transition-all shadow-md"
+          }}
+          className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center bg-[#060d15]/90 text-cyan-300 border border-cyan-500/45 rounded-lg cursor-pointer relative hover:border-cyan-300 transition-all shadow-md"
           title="Comunicados Oficiales"
         >
-          <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400" />
+          <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300" />
           {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-1 bg-red-600 text-white font-mono text-[7px] font-black w-3.5 h-3.5 rounded-full flex items-center justify-center shadow-[0_0_8px_rgba(239,68,68,0.8)] border border-black animate-pulse">
+            <span className="absolute -top-1 -right-1 bg-red-500 text-white font-mono text-[7px] font-black w-3.5 h-3.5 rounded-full flex items-center justify-center shadow-[0_0_8px_rgba(239,68,68,0.8)] border border-black">
               {unreadCount > 99 ? '99+' : unreadCount}
             </span>
           )}
         </button>
 
-        <button 
-          onClick={() => setShowSettingsModal(true)} 
-          className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center bg-black/80 text-cyan-400 border border-cyan-500/40 rounded-lg cursor-pointer hover:border-cyan-400 transition-all shadow-md"
+        <button
+          onClick={() => setShowSettingsModal(true)}
+          className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center bg-[#060d15]/90 text-cyan-300 border border-cyan-500/45 rounded-lg cursor-pointer hover:border-cyan-300 transition-all shadow-md"
           title="Ajustes del Sistema"
         >
-          <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400" />
+          <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300" />
         </button>
       </div>
 
-      {/* ÁREA DE CONTENIDO */}
       <main className="flex-1 min-h-0 w-full overflow-hidden relative flex flex-col items-stretch">
         <AnimatePresence mode="wait">
-          {activeTab === "home" && (
-            activeWindow === "home" ? (
+          {activeTab === 'home' &&
+            (activeWindow === 'home' ? (
               <motion.div
                 key="sector-home-screen"
-                initial={{ opacity: 0, scale: 0.97 }}
+                initial={{ opacity: 0, scale: 0.98 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.97 }}
-                transition={{ duration: 0.35, ease: 'easeOut' }}
+                exit={{ opacity: 0, scale: 0.98 }}
+                transition={{ duration: 0.25, ease: 'easeOut' }}
                 className="w-full h-full max-h-full flex flex-col justify-between p-2 sm:p-3 overflow-hidden"
               >
-                {/* BANNER TÁCTICO: SUPPLY DROP #01 (FASE 0 DEL TUTORIAL) */}
-                {useTutorialStore.getState().isActive &&
-                  useTutorialStore.getState().currentStep === 0 &&
-                  !useTutorialStore.getState().supplyClaimed && (
+                {isTutorialActive && tutorialStep === 0 && !supplyClaimed && (
                   <motion.div
-                    initial={{ opacity: 0, y: -10 }}
+                    initial={{ opacity: 0, y: -8 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="mb-2 shrink-0 bg-gradient-to-r from-cyan-950/90 via-[#07131e]/95 to-cyan-950/90 border-2 border-cyan-400 p-2.5 rounded-xl flex items-center justify-between shadow-[0_0_25px_rgba(6,182,212,0.4)] backdrop-blur-md"
+                    className="mb-2 shrink-0 aaa-card border-amber-400/70 p-2.5 rounded-xl flex items-center justify-between shadow-[0_0_24px_rgba(245,158,11,0.22)] backdrop-blur-md"
                   >
                     <div className="flex items-center gap-2.5">
-                      <div className="p-2 rounded-lg bg-cyan-900/60 border border-cyan-400 text-cyan-300 animate-pulse">
+                      <div className="p-2 rounded-lg bg-amber-950/60 border border-amber-400/60 text-amber-300">
                         <Gift className="w-5 h-5 text-amber-300" />
                       </div>
                       <div className="text-left font-mono">
@@ -678,9 +827,9 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
                     <button
                       data-tutorial-id="gd-tut-supply-drop"
                       onClick={async () => {
-                        useTutorialStore.getState().completeCurrentStep(0);
+                        await useTutorialStore.getState().completeCurrentStep(0);
                       }}
-                      className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 border border-amber-300 text-black font-mono font-black text-xs uppercase rounded-lg shadow-[0_0_15px_rgba(245,158,11,0.6)] cursor-pointer transition-all active:scale-95 flex items-center gap-1.5"
+                      className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 border border-amber-300 text-black font-mono font-black text-xs uppercase rounded-lg shadow-[0_0_15px_rgba(245,158,11,0.5)] cursor-pointer transition-all active:scale-95 flex items-center gap-1.5"
                     >
                       <span>RECLAMAR SUPPLY DROP #01</span>
                     </button>
@@ -696,16 +845,17 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
                       <motion.div
                         key={card.id}
                         data-tutorial-id={tutorialCardAttr}
-                        initial={{ opacity: 0, y: 20 }}
+                        initial={{ opacity: 0, y: 14 }}
                         animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: idx * 0.07, duration: 0.4, ease: 'easeOut' }}
+                        transition={{ delay: idx * 0.06, duration: 0.28, ease: 'easeOut' }}
                         className="relative h-full flex flex-col"
                       >
                         <GalaxyFrame
-                          className={`h-full w-full transition-all duration-300 group shadow-2xl bg-transparent
-                            ${isLocked
-                              ? 'pointer-events-none opacity-50 grayscale'
-                              : 'cursor-pointer hover:scale-[1.025] hover:shadow-[0_0_28px_rgba(6,182,212,0.35)] active:scale-[0.98]'
+                          className={`h-full w-full transition-all duration-200 group shadow-2xl bg-transparent
+                            ${
+                              isLocked
+                                ? 'pointer-events-none opacity-50 grayscale'
+                                : 'cursor-pointer hover:scale-[1.02] hover:shadow-[0_0_26px_rgba(0,242,255,0.28)] active:scale-[0.98]'
                             }`}
                           innerPadding="p-0"
                         >
@@ -713,25 +863,42 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
                             <CachedImage
                               src={card.imageSrc}
                               alt={card.title}
-                              className="w-full h-full object-cover brightness-50 group-hover:scale-110 group-hover:brightness-70 transition-all duration-700"
+                              className="w-full h-full object-cover brightness-50 group-hover:scale-105 group-hover:brightness-70 transition-all duration-500"
                             />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/30 to-transparent" />
-                            <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-cyan-400/80 to-transparent group-hover:via-cyan-300 transition-colors duration-300 pointer-events-none" />
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#04080e]/95 via-[#04080e]/35 to-transparent" />
+                            <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-cyan-400/80 to-transparent group-hover:via-cyan-300 transition-colors duration-200 pointer-events-none" />
                           </div>
 
                           <div
                             onClick={() => {
                               if (isLocked) return;
-                              if (card.targetWindow) { setActiveTab("home"); setActiveWindow(card.targetWindow); }
-                              else if (card.targetTab) { setActiveTab(card.targetTab); setActiveWindow("home"); }
+                              if (card.targetWindow) {
+                                setActiveTab('home');
+                                setActiveWindow(card.targetWindow);
+                              } else if (card.targetTab) {
+                                setActiveTab(card.targetTab);
+                                setActiveWindow('home');
+                              }
                             }}
                             className="relative z-10 h-full w-full flex flex-col justify-between p-2 sm:p-3"
                           >
                             <div className="flex items-center justify-between">
-                              <span className="text-[7px] sm:text-[8px] font-mono font-black text-cyan-500/80 tracking-widest uppercase">
-                                {sectorLabels[idx]}
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[7px] sm:text-[8px] font-mono font-black tracking-widest uppercase border backdrop-blur-sm ${
+                                  isLocked
+                                    ? 'bg-zinc-950/80 border-zinc-700/60 text-zinc-400'
+                                    : 'bg-cyan-950/80 border-cyan-500/45 text-cyan-300 shadow-[0_0_10px_rgba(0,242,255,0.18)]'
+                                }`}
+                              >
+                                {sectorLabels[idx]} // {isLocked ? 'LOCKED' : 'ONLINE'}
                               </span>
-                              <span className={`w-1.5 h-1.5 rounded-full ${isLocked ? 'bg-zinc-600' : 'bg-cyan-400 animate-pulse shadow-[0_0_6px_rgba(6,182,212,0.8)]'}`} />
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  isLocked
+                                    ? 'bg-zinc-600'
+                                    : 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.85)]'
+                                }`}
+                              />
                             </div>
 
                             <div className="mt-auto">
@@ -743,10 +910,11 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
                               </p>
 
                               {!isLocked && (
-                                <div className="mt-2 flex items-center gap-1 text-cyan-400 group-hover:text-cyan-200 transition-colors">
-                                  <div className="h-[1px] flex-1 bg-cyan-500/40 group-hover:bg-cyan-400/70 transition-colors" />
-                                  <span className="text-[6.5px] sm:text-[7.5px] font-black uppercase tracking-widest">{t('hub.access', 'ACCEDER')}</span>
-                                  <div className="h-[1px] w-3 bg-cyan-500/40 group-hover:bg-cyan-400/70 transition-colors" />
+                                <div className="mt-2.5 flex items-center justify-between gap-2">
+                                  <div className="h-[1px] flex-1 bg-gradient-to-r from-cyan-500/50 to-transparent group-hover:from-cyan-400 transition-colors" />
+                                  <span className="px-2.5 py-0.5 rounded-md bg-cyan-950/75 group-hover:bg-cyan-500/20 border border-cyan-500/40 group-hover:border-cyan-300 text-[7px] sm:text-[8px] font-black uppercase tracking-widest text-cyan-300 group-hover:text-white transition-all shadow-[0_0_10px_rgba(0,242,255,0.15)]">
+                                    {t('hub.access', 'ACCEDER')} →
+                                  </span>
                                 </div>
                               )}
                             </div>
@@ -755,13 +923,15 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
                           {isLocked && (
                             <div className="absolute inset-0 z-20 flex flex-col items-center justify-center pointer-events-none">
                               <motion.div
-                                initial={{ opacity: 0, scale: 0.75 }}
+                                initial={{ opacity: 0, scale: 0.85 }}
                                 animate={{ opacity: 1, scale: 1 }}
-                                transition={{ delay: 0.3 }}
-                                className="bg-black/90 border border-cyan-500/40 rounded-lg px-3 py-2 flex flex-col items-center gap-1.5 shadow-[0_0_20px_rgba(6,182,212,0.25)] backdrop-blur-md"
+                                transition={{ delay: 0.2 }}
+                                className="bg-[#04080e]/90 border border-cyan-500/40 rounded-lg px-3 py-2 flex flex-col items-center gap-1.5 shadow-[0_0_20px_rgba(0,242,255,0.2)] backdrop-blur-md"
                               >
                                 <Lock className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-400" />
-                                <span className="text-[7.5px] sm:text-[8.5px] font-black text-cyan-300 tracking-widest uppercase">{t('hub.coming_soon', 'PRÓXIMAMENTE')}</span>
+                                <span className="text-[7.5px] sm:text-[8.5px] font-black text-cyan-300 tracking-widest uppercase">
+                                  {t('hub.coming_soon', 'PRÓXIMAMENTE')}
+                                </span>
                               </motion.div>
                             </div>
                           )}
@@ -771,25 +941,85 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
                   })}
                 </div>
 
-                <div className="h-6 shrink-0 flex justify-between items-center px-1 font-mono text-[8px] sm:text-[8.5px] text-cyan-400/80 uppercase border-t border-cyan-900/30">
-                  <span className="flex items-center gap-1.5 font-bold">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_6px_#10b981]" />
+                <div className="h-7 shrink-0 flex justify-between items-center gap-2 px-2.5 py-1 rounded-lg bg-[#04080e]/92 border border-cyan-500/30 font-mono text-[8px] sm:text-[8.5px] text-cyan-300/85 uppercase">
+                  <span className="flex items-center gap-1.5 font-bold shrink-0 text-emerald-300">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#10b981]" />
                     {t('hub.status_online', 'ESTADO: SISTEMA EN LÍNEA')}
                   </span>
-                  <span className="font-bold tracking-widest text-zinc-400">
+                  {economyTelemetry && (
+                    <div className="hidden md:flex items-center gap-1.5 text-[7.5px] text-zinc-300 truncate">
+                      <span className="px-2 py-0.5 rounded bg-[#07111a] border border-emerald-500/30">
+                        ⚡{' '}
+                        <strong
+                          className={
+                            economyTelemetry.energy.balance >= 0
+                              ? 'text-emerald-300'
+                              : 'text-red-400'
+                          }
+                        >
+                          {Math.round(economyTelemetry.energy.efficiency_factor * 100)}%
+                        </strong>
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-[#07111a] border border-cyan-500/30">
+                        ⛏️{' '}
+                        <strong className="text-cyan-300">
+                          +{economyTelemetry.production_per_hour.metal.toLocaleString()}M
+                        </strong>{' '}
+                        /{' '}
+                        <strong className="text-purple-300">
+                          +{economyTelemetry.production_per_hour.crystal.toLocaleString()}C
+                        </strong>
+                        /h
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-[#07111a] border border-amber-500/30">
+                        📦{' '}
+                        <strong className="text-amber-300">
+                          {economyTelemetry.storage_caps.metal.toLocaleString()}M
+                        </strong>
+                      </span>
+                    </div>
+                  )}
+                  <span className="font-bold tracking-widest text-zinc-400 shrink-0">
                     {t('hub.sector_label', 'SECTOR: 01 // HUB ALPHA')}
                   </span>
                 </div>
               </motion.div>
-            ) : activeWindow === "expeditions" ? (
-              <ExpeditionsView initialView="selection" triggerNotification={handleTriggerNotification} />
-            ) : activeWindow === "mining" ? (
-              <MiningView onBack={() => { setActiveTab("home"); setActiveWindow("home"); }} triggerNotification={handleTriggerNotification} />
-            ) : activeWindow === "alliance" ? (
-              <AllianceView playerGems={resources.crystal} setPlayerGems={(v) => setResources(p => ({ ...p, crystal: typeof v === 'function' ? v(p.crystal) : v }))} playerPower={power} setPlayerPower={setPower} onBack={() => { setActiveTab("home"); setActiveWindow("home"); }} triggerNotification={handleTriggerNotification} />
+            ) : activeWindow === 'expeditions' ? (
+              <ExpeditionsView
+                initialView="selection"
+                triggerNotification={handleTriggerNotification}
+              />
+            ) : activeWindow === 'mining' ? (
+              <MiningView
+                onBack={() => {
+                  setActiveTab('home');
+                  setActiveWindow('home');
+                }}
+                triggerNotification={handleTriggerNotification}
+              />
+            ) : activeWindow === 'alliance' ? (
+              <AllianceView
+                playerGems={resources.crystal}
+                setPlayerGems={(v) =>
+                  setResources((p) => ({
+                    ...p,
+                    crystal: typeof v === 'function' ? v(p.crystal) : v,
+                  }))
+                }
+                playerPower={power}
+                setPlayerPower={setPower}
+                onBack={() => {
+                  setActiveTab('home');
+                  setActiveWindow('home');
+                }}
+                triggerNotification={handleTriggerNotification}
+              />
             ) : (
-              <ProfileView 
-                onBack={() => { setActiveTab("home"); setActiveWindow("home"); }} 
+              <ProfileView
+                onBack={() => {
+                  setActiveTab('home');
+                  setActiveWindow('home');
+                }}
                 triggerNotification={handleTriggerNotification}
                 onProfileUpdate={(updated) => {
                   if (updated.avatar_url) {
@@ -797,43 +1027,82 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
                   }
                 }}
               />
-            )
-          )}
+            ))}
 
-          {activeTab === "mission" && (
-            <MissionView 
-              triggerNotification={handleTriggerNotification} 
-              onBack={() => { setActiveTab("home"); setActiveWindow("home"); }} 
+          {activeTab === 'mission' && (
+            <MissionView
+              triggerNotification={handleTriggerNotification}
+              onBack={() => {
+                setActiveTab('home');
+                setActiveWindow('home');
+              }}
             />
           )}
 
-          {activeTab === "rankings" && (
+          {activeTab === 'rankings' && (
             <RankingsView
               triggerNotification={handleTriggerNotification}
-              onBack={() => { setActiveTab("home"); setActiveWindow("home"); }}
+              onBack={() => {
+                setActiveTab('home');
+                setActiveWindow('home');
+              }}
             />
           )}
 
-          {activeTab === "can" && <CanView />}
-          {activeTab === "marketplace" && <MarketplaceView playerGems={resources.crystal} setPlayerGems={(v) => setResources(p => ({ ...p, crystal: typeof v === 'function' ? v(p.crystal) : v }))} playerPower={power} setPlayerPower={setPower} playerGold={currencies.gd_coin} setPlayerGold={(v) => setCurrencies(p => ({ ...p, gd_coin: typeof v === 'function' ? v(p.gd_coin) : v }))} onBack={() => { setActiveTab("home"); setActiveWindow("home"); }} triggerNotification={handleTriggerNotification} />}
-          {activeTab === "phantom" && <PhantomStationView onBack={() => { setActiveTab("home"); setActiveWindow("home"); }} triggerNotification={handleTriggerNotification} />}
-          {activeTab === "inventory" && <InventoryView playerGems={resources.crystal} setPlayerGems={(v) => setResources(p => ({ ...p, crystal: typeof v === 'function' ? v(p.crystal) : v }))} playerPower={power} setPlayerPower={setPower} playerGold={currencies.gd_coin} setPlayerGold={(v) => setCurrencies(p => ({ ...p, gd_coin: typeof v === 'function' ? v(p.gd_coin) : v }))} onBack={() => { setActiveTab("home"); setActiveWindow("home"); }} triggerNotification={handleTriggerNotification} />}
+          {activeTab === 'can' && <CanView triggerNotification={handleTriggerNotification} />}
+          {activeTab === 'marketplace' && (
+            <MarketplaceView
+              playerGems={resources.crystal}
+              setPlayerGems={(v) =>
+                setResources((p) => ({
+                  ...p,
+                  crystal: typeof v === 'function' ? v(p.crystal) : v,
+                }))
+              }
+              playerPower={power}
+              setPlayerPower={setPower}
+              playerGold={currencies.gd_coin}
+              setPlayerGold={(v) =>
+                setCurrencies((p) => ({
+                  ...p,
+                  gd_coin: typeof v === 'function' ? v(p.gd_coin) : v,
+                }))
+              }
+              onBack={() => {
+                setActiveTab('home');
+                setActiveWindow('home');
+              }}
+              triggerNotification={handleTriggerNotification}
+            />
+          )}
+          {activeTab === 'phantom' && (
+            <PhantomStationView
+              onBack={() => {
+                setActiveTab('home');
+                setActiveWindow('home');
+              }}
+              triggerNotification={handleTriggerNotification}
+            />
+          )}
+          {activeTab === 'inventory' && (
+            <InventoryView triggerNotification={handleTriggerNotification} />
+          )}
         </AnimatePresence>
       </main>
 
-      {/* POPUP 1: EXPEDITIONS IN FLIGHT */}
       <AnimatePresence>
         {showFlightsModal && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[9999] flex items-start sm:items-center justify-center p-2 pt-9 sm:p-4 sm:pt-4 overflow-hidden">
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
+          <div className="fixed inset-0 bg-[#04080e]/85 backdrop-blur-md z-[9999] flex items-start sm:items-center justify-center p-2 pt-9 sm:p-4 sm:pt-4 overflow-hidden">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
               className="w-full max-w-5xl max-h-[calc(100dvh-2.25rem)] overflow-y-auto relative"
             >
-              <ExpeditionsView 
-                initialView="flights" 
-                onBack={() => setShowFlightsModal(false)} 
+              <ExpeditionsView
+                initialView="flights"
+                onBack={() => setShowFlightsModal(false)}
                 triggerNotification={handleTriggerNotification}
               />
             </motion.div>
@@ -841,39 +1110,42 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
         )}
       </AnimatePresence>
 
-      {/* POPUP 2: NOTIFICACIONES */}
       <AnimatePresence>
         {showNotificationsModal && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[9999] flex items-start sm:items-center justify-center p-2 pt-9 sm:p-4 sm:pt-4 overflow-hidden">
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
+          <div className="fixed inset-0 bg-[#04080e]/85 backdrop-blur-md z-[9999] flex items-start sm:items-center justify-center p-2 pt-9 sm:p-4 sm:pt-4 overflow-hidden">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
               className="w-full max-w-3xl max-h-[calc(100dvh-2.25rem)] overflow-y-auto relative"
             >
-              <GalaxyFrame className="w-full h-full overflow-hidden text-left" innerPadding="p-2 sm:p-5">
-                <NotificationsView onBack={() => setShowNotificationsModal(false)} triggerNotification={handleTriggerNotification} />
+              <GalaxyFrame
+                className="w-full h-full overflow-hidden text-left"
+                innerPadding="p-2 sm:p-5"
+              >
+                <NotificationsView
+                  onBack={() => setShowNotificationsModal(false)}
+                  triggerNotification={handleTriggerNotification}
+                />
               </GalaxyFrame>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
 
-      {/* POPUP 3: AJUSTES */}
-      <SettingsModal 
-        isOpen={showSettingsModal} 
-        onClose={() => setShowSettingsModal(false)} 
+      <SettingsModal
+        isOpen={showSettingsModal}
+        onClose={() => setShowSettingsModal(false)}
         triggerNotification={handleTriggerNotification}
-        onOpenTutorial={() => {
-          setShowSettingsModal(false);
-          setShowTutorial(true);
-        }}
       />
 
-      {/* OVERLAY INTERACTIVO GD TUTORIAL CON SPOTLIGHT */}
       <GDTutorialOverlay />
 
-      <ChatSystem userAllianceName={user.allianceName} triggerNotification={handleTriggerNotification} />
+      <ChatSystem
+        userAllianceName={user.allianceName}
+        triggerNotification={handleTriggerNotification}
+      />
     </div>
   );
 };

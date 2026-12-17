@@ -6,7 +6,7 @@ import { supabase } from '../lib/supabase';
 interface ExpeditionLog {
   id: string;
   expedition_id: string;
-  event_type: 'nominal' | 'anomaly' | 'hostile' | 'discovery' | 'rescue';
+  event_type: string;
   title: string;
   message: string;
   rewards_looted: {
@@ -19,6 +19,9 @@ interface ExpeditionLog {
   created_at: string;
 }
 
+const EXPEDITION_LOG_COLUMNS =
+  'id, expedition_id, event_type, title, message, rewards_looted, damage_sustained, created_at';
+
 export const ExpeditionLogsView: React.FC = () => {
   const [logs, setLogs] = useState<ExpeditionLog[]>([]);
   const [loading, setLoading] = useState(true);
@@ -29,18 +32,23 @@ export const ExpeditionLogsView: React.FC = () => {
 
     const fetchBitacoras = async () => {
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      if (!user) {
+        if (isMounted) setLoading(false);
+        return;
+      }
 
-      // 🎯 CORRECCIÓN ZERO-TRUST: Filtrado obligatorio por user.id
+      // 🎯 CORRECCIÓN ZERO-TRUST: Filtrado obligatorio por user.id y columnas explícitas
       const { data, error } = await supabase
         .from('expedition_logs')
-        .select('*')
+        .select(EXPEDITION_LOG_COLUMNS)
         .eq('user_id', user.id)
         .order('created_at', { ascending: false })
         .limit(50);
 
       if (!error && data && isMounted) {
-        setLogs(data);
+        setLogs(data as ExpeditionLog[]);
+      }
+      if (isMounted) {
         setLoading(false);
       }
     };
@@ -74,24 +82,51 @@ export const ExpeditionLogsView: React.FC = () => {
     };
   }, []);
 
-  const getEventCosmetics = (type: ExpeditionLog['event_type']) => {
-    switch (type) {
-      case 'hostile':
-        return { icon: <Skull className="w-4 h-4 text-red-500" />, border: 'border-red-500/20 bg-red-950/5', text: 'text-red-400' };
-      case 'anomaly':
-        return { icon: <ShieldAlert className="w-4 h-4 text-amber-500" />, border: 'border-amber-500/20 bg-amber-950/5', text: 'text-amber-400' };
-      case 'discovery':
-        return { icon: <Sparkles className="w-4 h-4 text-emerald-500" />, border: 'border-emerald-500/20 bg-emerald-950/5', text: 'text-emerald-400' };
-      case 'rescue':
-        return { icon: <Radio className="w-4 h-4 text-cyan-500" />, border: 'border-cyan-500/20 bg-cyan-950/5', text: 'text-cyan-400' };
-      default:
-        return { icon: <Terminal className="w-4 h-4 text-neutral-400" />, border: 'border-white/5 bg-[#141517]', text: 'text-neutral-200' };
+  const getEventCosmetics = (type?: string) => {
+    const normalized = String(type || '').toLowerCase();
+    if (normalized.includes('hostile') || normalized.includes('combat') || normalized.includes('destruct')) {
+      return {
+        icon: <Skull className="w-4 h-4 text-red-400" />,
+        border: 'border-red-500/35 bg-red-950/10',
+        text: 'text-red-400',
+        bar: 'bg-red-500',
+      };
     }
+    if (normalized.includes('anomaly') || normalized.includes('warn') || normalized.includes('alert')) {
+      return {
+        icon: <ShieldAlert className="w-4 h-4 text-amber-400" />,
+        border: 'border-amber-500/35 bg-amber-950/10',
+        text: 'text-amber-400',
+        bar: 'bg-amber-500',
+      };
+    }
+    if (normalized.includes('discovery') || normalized.includes('claim') || normalized.includes('reward')) {
+      return {
+        icon: <Sparkles className="w-4 h-4 text-emerald-400" />,
+        border: 'border-emerald-500/35 bg-emerald-950/10',
+        text: 'text-emerald-400',
+        bar: 'bg-emerald-500',
+      };
+    }
+    if (normalized.includes('rescue') || normalized.includes('expedition') || normalized.includes('radio')) {
+      return {
+        icon: <Radio className="w-4 h-4 text-cyan-400" />,
+        border: 'border-cyan-500/35 bg-cyan-950/10',
+        text: 'text-cyan-400',
+        bar: 'bg-cyan-400',
+      };
+    }
+    return {
+      icon: <Terminal className="w-4 h-4 text-cyan-300" />,
+      border: 'border-cyan-500/20 bg-[#07111a]/80',
+      text: 'text-cyan-200',
+      bar: 'bg-cyan-500/60',
+    };
   };
 
   if (loading) {
     return (
-      <div className="w-full h-full bg-[#070809] flex flex-col items-center justify-center gap-2 font-mono text-xs text-cyan-500">
+      <div className="w-full h-full bg-[#04080e] flex flex-col items-center justify-center gap-2 font-mono text-xs text-cyan-400">
         <RefreshCw className="w-5 h-5 animate-spin" />
         <span className="tracking-widest uppercase">Abriendo canales de telemetría...</span>
       </div>
@@ -99,24 +134,33 @@ export const ExpeditionLogsView: React.FC = () => {
   }
 
   return (
-    <div className="w-full h-full bg-[#070809] text-white p-8 font-sans select-none overflow-y-auto flex flex-col gap-6">
-      
+    <div className="w-full h-full bg-[#04080e] text-white p-6 sm:p-8 font-sans select-none overflow-y-auto flex flex-col gap-6">
       {/* Cabecera Táctica */}
-      <div className="flex items-center gap-4 border-b border-white/5 pb-4 select-none">
-        <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400">
-          <Radio className="w-6 h-6 animate-pulse" />
+      <div className="aaa-card rounded-xl px-4 py-3.5 flex items-center justify-between gap-4 border border-cyan-500/30">
+        <div className="flex items-center gap-3.5">
+          <div className="p-2.5 bg-cyan-500/10 border border-cyan-400/35 rounded-xl text-cyan-300">
+            <Radio className="w-5 h-5" />
+          </div>
+          <div className="text-left">
+            <h1 className="text-lg sm:text-xl font-black tracking-widest uppercase text-white">
+              Canal de Comunicaciones
+            </h1>
+            <p className="text-[11px] text-cyan-300/75 font-mono uppercase">
+              FEED CRONOLÓGICO DE INCIDENTES EN FLOTA
+            </p>
+          </div>
         </div>
-        <div className="text-left">
-          <h1 className="text-xl font-black tracking-widest uppercase">Canal de Comunicaciones</h1>
-          <p className="text-xs text-neutral-400 font-mono">FEED CRONOLÓGICO DE INCIDENTES EN FLOTA</p>
-        </div>
+        <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/50 border border-emerald-500/35 font-mono text-[10px] font-bold text-emerald-300 uppercase">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+          EN LÍNEA
+        </span>
       </div>
 
       {/* Listado de Bitácoras Cinemáticas */}
-      <div className="w-full max-w-4xl flex flex-col gap-4 font-mono">
+      <div className="w-full max-w-4xl flex flex-col gap-3.5 font-mono">
         <AnimatePresence initial={false}>
           {logs.length === 0 ? (
-            <div className="text-center py-20 text-neutral-600 text-xs border border-dashed border-white/5 rounded-2xl uppercase tracking-widest">
+            <div className="aaa-empty-state text-center py-16 px-6 text-cyan-200/60 text-xs rounded-2xl uppercase tracking-widest">
               Canal limpio. Sin transmisiones de radio de flotas exteriores.
             </div>
           ) : (
@@ -127,73 +171,69 @@ export const ExpeditionLogsView: React.FC = () => {
               return (
                 <motion.div
                   key={log.id}
-                  initial={{ opacity: 0, y: -10 }}
+                  initial={{ opacity: 0, y: -8 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  className={`w-full border rounded-xl p-5 flex flex-col gap-3 relative overflow-hidden transition-all duration-300 hover:border-white/10 text-left ${style.border}`}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: 'easeOut' }}
+                  className={`w-full border rounded-xl p-4 sm:p-5 flex flex-col gap-3 relative overflow-hidden transition-all duration-200 hover:border-cyan-400/45 text-left ${style.border}`}
                 >
                   <div className="flex justify-between items-start text-[11px] font-black tracking-wide">
                     <div className="flex items-center gap-2">
                       {style.icon}
                       <span className={`uppercase ${style.text}`}>{log.title}</span>
                     </div>
-                    <span className="text-neutral-500 text-[10px]">
+                    <span className="text-zinc-400 text-[10px]">
                       {new Date(log.created_at).toLocaleTimeString()}
                     </span>
                   </div>
 
-                  <p className="text-xs text-neutral-300 leading-relaxed font-sans font-medium pl-6">
+                  <p className="text-xs text-zinc-200 leading-relaxed font-sans font-medium pl-6">
                     {log.message}
                   </p>
 
                   {(log.damage_sustained > 0 || hasRewards) && (
-                    <div className="ml-6 flex flex-wrap items-center gap-3 text-[10px] font-bold uppercase select-none mt-1">
-                      
+                    <div className="ml-6 flex flex-wrap items-center gap-2.5 text-[10px] font-bold uppercase select-none mt-1">
                       {log.damage_sustained > 0 && (
-                        <div className="flex items-center gap-1.5 bg-red-500/10 border border-red-500/30 text-red-400 px-2.5 py-1 rounded">
+                        <div className="flex items-center gap-1.5 bg-red-950/50 border border-red-500/40 text-red-300 px-2.5 py-1 rounded">
                           <ShieldX className="w-3.5 h-3.5" />
                           Daño Casco: -{log.damage_sustained} HP
                         </div>
                       )}
 
-                      {log.rewards_looted?.metal && (
-                        <div className="flex items-center gap-1.5 bg-neutral-800 border border-neutral-700 text-neutral-300 px-2.5 py-1 rounded">
+                      {log.rewards_looted?.metal ? (
+                        <div className="flex items-center gap-1.5 bg-amber-950/35 border border-amber-500/35 text-amber-300 px-2.5 py-1 rounded">
                           Metal: +{log.rewards_looted.metal}
                         </div>
-                      )}
+                      ) : null}
 
-                      {log.rewards_looted?.crystal && (
-                        <div className="flex items-center gap-1.5 bg-cyan-950/30 border border-cyan-500/20 text-cyan-400 px-2.5 py-1 rounded">
+                      {log.rewards_looted?.crystal ? (
+                        <div className="flex items-center gap-1.5 bg-cyan-950/40 border border-cyan-500/30 text-cyan-300 px-2.5 py-1 rounded">
                           Cristal: +{log.rewards_looted.crystal}
                         </div>
-                      )}
+                      ) : null}
 
-                      {log.rewards_looted?.dark_matter && (
-                        <div className="flex items-center gap-1.5 bg-purple-950/30 border border-purple-500/20 text-purple-400 px-2.5 py-1 rounded shadow-[0_0_8px_rgba(168,85,247,0.15)]">
+                      {log.rewards_looted?.dark_matter ? (
+                        <div className="flex items-center gap-1.5 bg-purple-950/35 border border-purple-500/30 text-purple-300 px-2.5 py-1 rounded">
                           Materia Oscura: +{log.rewards_looted.dark_matter}
                         </div>
-                      )}
+                      ) : null}
 
-                      {log.rewards_looted?.phantom_coins && (
-                        <div className="flex items-center gap-1.5 bg-amber-950/30 border border-amber-500/20 text-amber-400 px-2.5 py-1 rounded">
+                      {log.rewards_looted?.phantom_coins ? (
+                        <div className="flex items-center gap-1.5 bg-amber-950/35 border border-amber-500/35 text-amber-300 px-2.5 py-1 rounded">
                           <Coins className="w-3.5 h-3.5" />
                           Phantom: +{log.rewards_looted.phantom_coins}
                         </div>
-                      )}
-
+                      ) : null}
                     </div>
                   )}
 
-                  <div className={`absolute top-0 left-0 w-[2px] h-full ${
-                    log.event_type === 'hostile' ? 'bg-red-500' : log.event_type === 'anomaly' ? 'bg-amber-500' : log.event_type === 'discovery' ? 'bg-emerald-500' : log.event_type === 'rescue' ? 'bg-cyan-500' : 'bg-neutral-800'
-                  }`} />
+                  <div className={`absolute top-0 left-0 w-[3px] h-full ${style.bar}`} />
                 </motion.div>
               );
             })
           )}
         </AnimatePresence>
       </div>
-
     </div>
   );
 };

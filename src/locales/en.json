@@ -68,6 +68,8 @@
     "rotation_hint": "Rotate your device to landscape to sync the command bridge interface.",
     "close": "CLOSE",
     "back": "BACK",
+    "next": "NEXT",
+    "finish": "FINISH BRIEFING",
     "confirm": "CONFIRM",
     "cancel": "CANCEL"
   },
@@ -147,6 +149,9 @@
     "loading": "ESTABLISHING DATA CENTER LINK...",
     "empty_no_flight": "NO SHIPS IN FLIGHT REGISTERED",
     "empty_no_assets": "NO ASSETS AVAILABLE IN THIS SECTOR",
+    "showing": "SHOWING",
+    "prev": "PREV",
+    "next": "NEXT",
     "categories": {
       "all": "ALL ASSETS",
       "fleets": "FLEETS",
@@ -226,6 +231,9 @@
     "structures": "STRUCTURES",
     "tech": "TECH",
     "badges": "BADGES",
+    "no_assets_equipped": "NO EQUIPPED ASSETS",
+    "equipped_hardware_title": "EQUIPPED TACTICAL HARDWARE",
+    "hover_hardware_hint": "SELECT HARDWARE TO INSPECT DETAILS",
     "skills_dashboard": "ACTIVE SKILLS DASHBOARD",
     "no_structures": "NO STRUCTURES",
     "no_tech": "NO TECH",
@@ -359,7 +367,7 @@
     "step2_desc": "The core of your production. Equip structures, research tech, and forge badges to maximize hourly resource yield and galactic power.",
     "step3_title": "FLEET & ARSENAL MANAGEMENT",
     "step3_desc": "Inspect combat ships equipped with 19 tactical stats. Audit kinetic, laser, and plasma damage profiles alongside shield matrices before launching.",
-    "step4_title": "EXPEDICIONES & DEEP SCAN",
+    "step4_title": "EXPEDITIONS & DEEP SCAN",
     "step4_desc": "Deploy fleet squadrons based on combined firepower and cargo capacity. Chart unknown clusters and discover unmapped stars.",
     "step5_title": "P2P MARKETPLACE & PHANTOM",
     "step5_desc": "Trade cargo packages with fellow commanders in live auctions or spend Void Crystals at Phantom Station for classified blueprints."

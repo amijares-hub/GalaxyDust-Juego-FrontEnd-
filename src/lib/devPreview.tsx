@@ -150,7 +150,6 @@ export const DEV_MOCK_DISCOVERED_STARS: UserDiscoveredStar[] = [
 // ── EXPEDICIONES MINERAS ACTIVAS MOCK (DIFERENTES FASES) ──
 const now = Date.now();
 export const DEV_MOCK_MINING_EXPEDITIONS: ActiveMiningExpedition[] = [
-  // 1. En fase de tránsito de ida (TRAVELING / VIAJANDO)
   {
     id: 'mock-exp-001',
     user_id: 'dev-preview-user-001',
@@ -189,7 +188,6 @@ export const DEV_MOCK_MINING_EXPEDITIONS: ActiveMiningExpedition[] = [
     is_claimed: false,
     recalled_at: null
   },
-  // 2. En fase de extracción activa (MINING / MINANDO)
   {
     id: 'mock-exp-002',
     user_id: 'dev-preview-user-001',
@@ -228,7 +226,6 @@ export const DEV_MOCK_MINING_EXPEDITIONS: ActiveMiningExpedition[] = [
     is_claimed: false,
     recalled_at: null
   },
-  // 3. Completada y lista para reclamar (FINISHED / CLAIM READY)
   {
     id: 'mock-exp-003',
     user_id: 'dev-preview-user-001',
@@ -386,18 +383,18 @@ export const DevPreviewBanner: React.FC<{ viewName?: string }> = ({ viewName }) 
   if (!isDevPreviewEnabled()) return null;
 
   return (
-    <div className="w-full bg-gradient-to-r from-amber-950/90 via-amber-900/90 to-yellow-950/90 border-b border-amber-500/50 px-4 py-1.5 flex items-center justify-between text-[10px] font-mono text-amber-200 shadow-lg relative z-50">
+    <div className="w-full bg-gradient-to-r from-[#07111a]/95 via-amber-950/85 to-[#04080e]/95 border-b border-amber-400/45 px-4 py-1.5 flex items-center justify-between text-[10px] font-mono text-amber-200 shadow-lg relative z-50">
       <div className="flex items-center gap-2">
-        <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping inline-block" />
+        <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24] inline-block" />
         <span className="font-bold tracking-wider text-amber-300 uppercase">
           MODO PREVIEW DEV ACTIVO {viewName ? `[${viewName}]` : ''}
         </span>
-        <span className="hidden sm:inline text-amber-400/80">
+        <span className="hidden sm:inline text-amber-300/75">
           | Datos en memoria activos por restricción de cuota Supabase (RPCs desactivados)
         </span>
       </div>
-      <div className="flex items-center gap-2 text-[9px] text-amber-300/70">
-        <span className="bg-amber-950/80 px-2 py-0.5 rounded border border-amber-600/40">
+      <div className="flex items-center gap-2 text-[9px] text-amber-200/80">
+        <span className="bg-[#04080e]/90 px-2 py-0.5 rounded border border-amber-500/40">
           VITE_UI_PREVIEW=true
         </span>
       </div>
