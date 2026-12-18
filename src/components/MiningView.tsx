@@ -194,6 +194,7 @@ export const MiningView: React.FC<MiningViewProps> = ({
   const [activePlayers15m, setActivePlayers15m] = useState<number>(1);
   const lastHeartbeatTimestampRef = useRef<number>(0);
   const isSyncingRef = useRef<boolean>(false);
+  const realtimeTimerRef = useRef<number | null>(null);
 
   const [isLaunching, setIsLaunching] = useState(false);
   const [recallingExpedition, setRecallingExpedition] =
@@ -208,7 +209,10 @@ export const MiningView: React.FC<MiningViewProps> = ({
 
   useEffect(() => {
     const timer = setInterval(() => setLocalNow(Date.now()), 1000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      if (realtimeTimerRef.current) window.clearTimeout(realtimeTimerRef.current);
+    };
   }, []);
 
   const currentNowWithOffset = useMemo(() => localNow + serverOffsetMs, [localNow, serverOffsetMs]);
@@ -476,7 +480,38 @@ export const MiningView: React.FC<MiningViewProps> = ({
     syncMiningData();
     performHeartbeat();
     const iv = setInterval(performHeartbeat, 60000);
-    return () => clearInterval(iv);
+
+    let channel: any;
+    let active = true;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      const uid = session?.user?.id;
+      if (!uid || !active) return;
+      channel = supabase
+        .channel(`mining_view_sync_${uid}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'active_expeditions', filter: `user_id=eq.${uid}` },
+          () => {
+            if (realtimeTimerRef.current) window.clearTimeout(realtimeTimerRef.current);
+            realtimeTimerRef.current = window.setTimeout(() => syncMiningData(), 250);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'mining_sector_configs' },
+          () => {
+            if (realtimeTimerRef.current) window.clearTimeout(realtimeTimerRef.current);
+            realtimeTimerRef.current = window.setTimeout(() => syncMiningData(), 250);
+          }
+        )
+        .subscribe();
+    });
+
+    return () => {
+      active = false;
+      clearInterval(iv);
+      if (channel) supabase.removeChannel(channel);
+    };
   }, [syncMiningData, performHeartbeat]);
 
   const combinedSectors = useMemo(() => {
@@ -516,8 +551,13 @@ export const MiningView: React.FC<MiningViewProps> = ({
     }
 
     NPC_MINING_DEFAULT_SECTORS.forEach((npc) => {
-      if (!list.some((s) => upperSafe(s.sector_code) === upperSafe(npc.sector_code))) {
+      const existingIdx = list.findIndex(
+        (s) => upperSafe(s.sector_code) === upperSafe(npc.sector_code)
+      );
+      if (existingIdx === -1) {
         list.unshift(npc);
+      } else {
+        list[existingIdx] = { ...list[existingIdx], is_minable: true };
       }
     });
 
@@ -539,8 +579,9 @@ export const MiningView: React.FC<MiningViewProps> = ({
   }, [discoveredStars, sectorConfigs, isTutActive]);
 
   const activeSector = useMemo(() => {
-    if (selectedSector) return selectedSector;
-    return combinedSectors.find((s) => s.is_minable) || combinedSectors[0] || null;
+    if (selectedSector) return { ...selectedSector, is_minable: true };
+    const found = combinedSectors.find((s) => s.is_minable) || combinedSectors[0] || null;
+    return found ? { ...found, is_minable: true } : null;
   }, [selectedSector, combinedSectors]);
 
   const allUnits = useMemo(() => [...ships, ...astrobots], [ships, astrobots]);
@@ -654,10 +695,6 @@ export const MiningView: React.FC<MiningViewProps> = ({
       triggerNotification?.('⛔ SELECCIONA UN SECTOR MINABLE DESTINO');
       return;
     }
-    if (!activeSector.is_minable) {
-      triggerNotification?.('⛔ ESTE SECTOR NO TIENE ACTIVIDAD MINABLE HABILITADA');
-      return;
-    }
     const validShipIds = selectedShipIds.filter((id) =>
       ships.some((s) => s.id === id && s.is_available)
     );
@@ -686,6 +723,7 @@ export const MiningView: React.FC<MiningViewProps> = ({
       setSelectedToolIds([]);
       setSelectedConsumableId(null);
       setSelectedFleetId(null);
+      window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
       await syncMiningData();
     } catch (err: any) {
       playSfx(300);
@@ -793,9 +831,7 @@ export const MiningView: React.FC<MiningViewProps> = ({
           <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-cyan-500/20 cursor-grab active:cursor-grabbing">
             <div className="flex items-center gap-1.5 text-[9px] font-black text-cyan-300 uppercase">
               <GripHorizontal className="w-3.5 h-3.5 text-cyan-400" />
-              <span>
-                {popupMode === 'PINNED' ? 'FICHA FIJADA • ARRASTRAR' : 'ARRASTRAR FICHA'}
-              </span>
+              <span>{popupMode === 'PINNED' ? 'FICHA FIJADA • ARRASTRAR' : 'ARRASTRAR FICHA'}</span>
             </div>
             <button
               type="button"
@@ -847,9 +883,7 @@ export const MiningView: React.FC<MiningViewProps> = ({
           {showHoveredSkills && (
             <div className="mt-2 pt-1.5 border-t border-purple-500/20 space-y-1.5">
               {hoveredAsset.skills.length === 0 ? (
-                <span className="text-[9px] text-zinc-500 uppercase">
-                  SIN SKILLS REGISTRADAS
-                </span>
+                <span className="text-[9px] text-zinc-500 uppercase">SIN SKILLS REGISTRADAS</span>
               ) : (
                 hoveredAsset.skills.map((sk, idx) => (
                   <div
@@ -993,7 +1027,7 @@ export const MiningView: React.FC<MiningViewProps> = ({
                   >
                     <div className="text-[10px] font-black truncate">{sec.sector_name}</div>
                     <div className="flex justify-between text-[8.5px] text-zinc-400 mt-0.5">
-                      <span>{sec.is_minable ? 'MINABLE' : 'NO MINABLE'}</span>
+                      <span>MINABLE</span>
                       <span className="text-amber-300">
                         {formatSeconds(sec.base_mining_seconds || 900)}
                       </span>
@@ -1024,7 +1058,7 @@ export const MiningView: React.FC<MiningViewProps> = ({
             <button
               type="button"
               data-tutorial-id="gd-tut-mining-launch"
-              disabled={isLaunching || selectedShipIds.length === 0 || !activeSector?.is_minable}
+              disabled={isLaunching || selectedShipIds.length === 0 || !activeSector}
               onClick={handleLaunchMining}
               className="w-full py-2.5 rounded bg-gradient-to-r from-teal-400 to-sky-500 hover:brightness-110 disabled:opacity-50 text-[#04080e] font-black text-[10.5px] tracking-[0.14em] uppercase cursor-pointer transition-all"
             >

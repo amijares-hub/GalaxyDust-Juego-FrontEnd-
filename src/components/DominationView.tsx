@@ -113,6 +113,7 @@ interface ParsedSkillBreakdown {
 }
 
 const MAX_RESOURCE_REWARD_PER_TYPE = 100;
+const NPC_COUNTERATTACK_INTERVAL_MS = 10 * 60 * 1000;
 
 const isTruthyFlag = (val: any): boolean => {
   if (val === true || val === 1) return true;
@@ -337,7 +338,6 @@ export const DominationView: React.FC<DominationViewProps> = ({
   const [selectedConsumableId, setSelectedConsumableId] = useState<string | null>(null);
   const [searchAssetQuery, setSearchAssetQuery] = useState('');
 
-  // Modo del popup de stats: 'AUTO' (hover), 'PINNED' (click en asset y abierto hasta cerrar manualmente), 'OFF' (deshabilitado)
   const [popupMode, setPopupMode] = useState<PopupDisplayMode>('AUTO');
   const [hoveredAsset, setHoveredAsset] = useState<HoveredAssetInfo | null>(null);
   const [showHoveredSkills, setShowHoveredSkills] = useState(false);
@@ -347,6 +347,8 @@ export const DominationView: React.FC<DominationViewProps> = ({
 
   const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
   const lastSyncTimestampRef = useRef<number>(0);
+  const lastCounterattackCheckRef = useRef<number>(0);
+  const realtimeTimerRef = useRef<number | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [isLaunching, setIsLaunching] = useState(false);
@@ -396,11 +398,9 @@ export const DominationView: React.FC<DominationViewProps> = ({
 
   const handlePopupPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragStartRef.current) return;
-    const dx = e.clientX - dragStartRef.current.pointerX;
-    const dy = e.clientY - dragStartRef.current.pointerY;
     setDragOffset({
-      x: dragStartRef.current.originX + dx,
-      y: dragStartRef.current.originY + dy,
+      x: dragStartRef.current.originX + (e.clientX - dragStartRef.current.pointerX),
+      y: dragStartRef.current.originY + (e.clientY - dragStartRef.current.pointerY),
     });
   };
 
@@ -525,6 +525,30 @@ export const DominationView: React.FC<DominationViewProps> = ({
     }
   }, []);
 
+  const checkNpcCounterattack = useCallback(async (userId: string) => {
+    const nowMs = Date.now();
+    if (nowMs - lastCounterattackCheckRef.current < 60000) return;
+    lastCounterattackCheckRef.current = nowMs;
+
+    try {
+      const { data, error } = await supabase.rpc('process_npc_domination_counterattacks_secure', {
+        p_user_id: userId,
+      });
+      if (!error && data && data.success && Number(data.attacks_run || 0) > 0) {
+        const results = Array.isArray(data.results) ? data.results : [];
+        const lostAny = results.some((r: any) => r?.npc_wins === true);
+        triggerNotification?.(
+          lostAny
+            ? '⚠️ CONTRAATAQUE NPC (10m): ¡Perdiste el dominio de una estrella!'
+            : '🛡️ CONTRAATAQUE NPC (10m): ¡Defendiste tu estrella dominada!'
+        );
+        window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
+      }
+    } catch {
+      // RPC opcional si aún no se ha aplicado en BD
+    }
+  }, [triggerNotification]);
+
   const syncDominationData = useCallback(async () => {
     setIsLoading(true);
     try {
@@ -534,6 +558,8 @@ export const DominationView: React.FC<DominationViewProps> = ({
         return;
       }
       setCurrentUserId(user.id);
+
+      await checkNpcCounterattack(user.id);
 
       const [{ data: profile }, starsData, activeExpData, clockData, fleetsRes] = await Promise.all([
         supabase.from('user_profiles').select('username').eq('id', user.id).maybeSingle(),
@@ -609,11 +635,44 @@ export const DominationView: React.FC<DominationViewProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, [loadCategoryFromDb]);
+  }, [loadCategoryFromDb, checkNpcCounterattack]);
 
   useEffect(() => {
     syncDominationData();
-  }, [syncDominationData]);
+
+    const interval = setInterval(async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      const uid = session?.user?.id;
+      if (!uid) return;
+      await checkNpcCounterattack(uid);
+      syncDominationData();
+    }, NPC_COUNTERATTACK_INTERVAL_MS);
+
+    let channel: any;
+    let active = true;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      const uid = session?.user?.id;
+      if (!uid || !active) return;
+      channel = supabase
+        .channel(`dom_view_sync_${uid}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'star_dominations' }, () => {
+          if (realtimeTimerRef.current) window.clearTimeout(realtimeTimerRef.current);
+          realtimeTimerRef.current = window.setTimeout(() => syncDominationData(), 300);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'domination_expeditions', filter: `user_id=eq.${uid}` }, () => {
+          if (realtimeTimerRef.current) window.clearTimeout(realtimeTimerRef.current);
+          realtimeTimerRef.current = window.setTimeout(() => syncDominationData(), 300);
+        })
+        .subscribe();
+    });
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+      if (realtimeTimerRef.current) window.clearTimeout(realtimeTimerRef.current);
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [syncDominationData, checkNpcCounterattack]);
 
   const loadLeaderboardOnce = useCallback(async (forceManual = false) => {
     if (!forceManual && leaderboardLoadedRef.current) return;
@@ -736,6 +795,7 @@ export const DominationView: React.FC<DominationViewProps> = ({
       const starAny = star as any;
       const isNpcLightHunter = upperSafe(star.star_id) === 'NPC-DOM-01';
       const isTut = upperSafe(star.star_id) === TUTORIAL_NPC_STAR_ID;
+      const isOwnedByMe = Boolean(currentUserId && starAny.owner_user_id === currentUserId);
 
       const defensePower = isNpcLightHunter ? 330 : isTut ? 240 : 420 + idx * 90;
       const shieldsValue = selectedFleetStats.shd > 0 ? selectedFleetStats.shd : (isNpcLightHunter ? 180 : isTut ? 120 : 220 + idx * 45);
@@ -750,7 +810,7 @@ export const DominationView: React.FC<DominationViewProps> = ({
       return {
         star,
         codeLabel: upperSafe(star.star_id).slice(0, 10),
-        titleLabel: upperSafe(star.star_name || 'SISTEMA ESTELAR'),
+        titleLabel: `${upperSafe(star.star_name || 'SISTEMA ESTELAR')}${isOwnedByMe ? ' [DOMINADA • NPC 10m]' : ''}`,
         classificationLabel: upperSafe(starAny.cluster || (isNpcLightHunter ? '3x LIGHT HUNTER' : 'INARA')),
         orbitNumber: starAny.discovery_order ?? idx + 1,
         defensePower,
@@ -761,7 +821,7 @@ export const DominationView: React.FC<DominationViewProps> = ({
         riskPct,
       };
     });
-  }, [filteredStars, fleetPower, selectedFleetStats.shd, totalFleetCargo]);
+  }, [filteredStars, fleetPower, selectedFleetStats.shd, totalFleetCargo, currentUserId]);
 
   const activeSectorCard = useMemo<SectorDisplayCard | null>(() => {
     if (!selectedStar) return sectorCards[0] || null;
@@ -898,12 +958,8 @@ export const DominationView: React.FC<DominationViewProps> = ({
       setSelectedToolIds([]);
       setSelectedConsumableId(null);
       setSelectedFleetId(null);
-      if (triggerNotification) {
-        triggerNotification('⚔️ SIMULACIÓN PVP LANZADA • REVISA EXPEDITIONS IN FLIGHT');
-      }
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('gd_refresh_expeditions'));
-      }
+      triggerNotification?.('⚔️ SIMULACIÓN PVP LANZADA • REVISA EXPEDITIONS IN FLIGHT');
+      window.dispatchEvent(new CustomEvent('gd_refresh_expeditions'));
       return;
     }
 
@@ -947,18 +1003,24 @@ export const DominationView: React.FC<DominationViewProps> = ({
           'El servidor no confirmó el envío de la flota.';
         setActionError(String(exactError));
         playSfx(300);
-        if (triggerNotification) {
-          triggerNotification(`⛔ ${exactError}`);
-        }
+        triggerNotification?.(`⛔ ${exactError}`);
         return;
       }
 
-      playSfx(1400);
-      if (triggerNotification) {
-        triggerNotification(
-          `⚔️ FLOTA (${validShipIds.length} NAVES) ENVIADA • REVISA EXPEDITIONS IN FLIGHT`
-        );
+      if (parsedData.expedition_id && isValidUuid(String(parsedData.expedition_id))) {
+        const { data: combatRes } = await supabase.rpc('resolve_domination_combat_secure', {
+          p_expedition_id: String(parsedData.expedition_id),
+          p_capture_chance_pct: card.probabilityPct,
+        });
+        if (combatRes && typeof combatRes === 'object' && combatRes.success !== false) {
+          setCombatReport(combatRes as DominationCombatResolution);
+        }
       }
+
+      playSfx(1400);
+      triggerNotification?.(
+        `⚔️ COMBATE RESUELTO EN ${upperSafe(targetStar.star_name)} • NPC ATACARÁ CADA 10M SI DOMINAS`
+      );
 
       setSelectedShipIds([]);
       setSelectedAstrobotIds([]);
@@ -966,19 +1028,15 @@ export const DominationView: React.FC<DominationViewProps> = ({
       setSelectedConsumableId(null);
       setSelectedFleetId(null);
 
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
-        window.dispatchEvent(new CustomEvent('gd_refresh_expeditions'));
-      }
+      window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
+      window.dispatchEvent(new CustomEvent('gd_refresh_expeditions'));
       await syncDominationData();
     } catch (err: any) {
       console.error('[DOMINATION] Error al lanzar operación:', err);
       const errText = err?.message || String(err);
       setActionError(errText);
       playSfx(300);
-      if (triggerNotification) {
-        triggerNotification(`⛔ ${errText}`);
-      }
+      triggerNotification?.(`⛔ ${errText}`);
     } finally {
       setIsLaunching(false);
     }
@@ -1005,7 +1063,7 @@ export const DominationView: React.FC<DominationViewProps> = ({
       reportAny.defense_status ||
       reportAny.star_status ||
       reportAny.control_status ||
-      (isVictory ? 'Defensa enemiga vulnerada • Soberanía disputada.' : 'La defensa del sector repelió la incursión.');
+      (isVictory ? 'Estrella bajo tu dominio • NPC atacará cada 10 minutos.' : 'La defensa del sector repelió la incursión.');
 
     const isNoRankingPoints = reportAny.grants_ranking_points === false || reportAny.is_npc_test === true;
 
@@ -1037,13 +1095,6 @@ export const DominationView: React.FC<DominationViewProps> = ({
         const num = Number(explicitPct);
         if (isAttackerSide && isVictory && num <= 0 && !ship?.is_destroyed && !ship?.destroyed) return 88;
         return Math.max(0, Math.min(100, Math.round(num)));
-      }
-      const rem = ship?.remaining_health ?? ship?.remaining_hp ?? ship?.current_hp ?? ship?.hp ?? ship?.health;
-      const max = ship?.max_health ?? ship?.max_hp ?? ship?.total_hp ?? 100;
-      if (rem !== undefined && rem !== null && !Number.isNaN(Number(rem)) && Number(max) > 0) {
-        const pct = (Number(rem) / Number(max)) * 100;
-        if (isAttackerSide && isVictory && pct <= 0 && !ship?.is_destroyed && !ship?.destroyed) return 88;
-        return Math.max(0, Math.min(100, Math.round(pct)));
       }
       return isAttackerSide ? (isVictory ? 90 : 25) : (isVictory ? 12 : 90);
     };
@@ -1135,13 +1186,13 @@ export const DominationView: React.FC<DominationViewProps> = ({
             {
               step: 'FASE 01',
               title: 'VELOCIDAD E INICIATIVA',
-              detail: reportAny.initiative || `Velocidad de combate: Atacante ${atkAvgSpeed.toFixed(0)} vs Defensor ${defAvgSpeed.toFixed(0)}.`,
+              detail: `Velocidad de combate: Atacante ${atkAvgSpeed.toFixed(0)} vs Defensor ${defAvgSpeed.toFixed(0)}.`,
               accent: 'border-cyan-500/45 text-cyan-300',
             },
             {
               step: 'FASE 02',
               title: 'CHOQUE DE ESCUDOS Y DAÑO A CASCO',
-              detail: `Escudos absorbieron ${shieldAbsorbed.toLocaleString()} de impacto • Daño al casco: ${hullDamageTotal.toLocaleString()}.`,
+              detail: `Escudos absorbieron ${shieldAbsorbed.toLocaleString()} • Daño al casco: ${hullDamageTotal.toLocaleString()}.`,
               accent: 'border-amber-500/45 text-amber-300',
             },
             {
@@ -1172,162 +1223,81 @@ export const DominationView: React.FC<DominationViewProps> = ({
               <div className="hidden md:block absolute left-1/2 top-2 bottom-2 w-px bg-gradient-to-b from-cyan-500/30 via-red-500/50 to-transparent" />
 
               <div className="md:pr-5 flex flex-col items-center gap-3">
-                <div className="w-16 h-16 rounded-xl bg-[#04111a] border border-cyan-400/60 flex items-center justify-center shadow-[0_0_20px_rgba(0,242,255,0.2)]">
+                <div className="w-16 h-16 rounded-xl bg-[#04111a] border border-cyan-400/60 flex items-center justify-center">
                   <Sparkles className="w-8 h-8 text-cyan-300" />
                 </div>
                 <div>
                   <span className="text-[10px] text-zinc-400 tracking-[0.2em] uppercase block">ATACANTE</span>
                   <h4 className="text-base font-black text-cyan-300 tracking-wide">{attackerName}</h4>
                 </div>
-
                 <div className="w-full border-t border-cyan-950/80 pt-2.5 space-y-1.5 text-xs">
-                  <span className="text-[10px] text-zinc-500 tracking-[0.2em] uppercase block mb-1">STATS DE FLOTA</span>
-                  <div className="flex justify-between">
-                    <span className="text-zinc-400 uppercase">NAVES</span>
-                    <strong className="text-white font-black">{attackerShips.length}</strong>
+                  <div className="flex justify-between"><span className="text-zinc-400">NAVES</span><strong className="text-white">{attackerShips.length}</strong></div>
+                  <div className="flex justify-between"><span className="text-zinc-400">POTENCIA</span><strong className="text-white">{computedAtkPower.toLocaleString()}</strong></div>
+                  <div className="flex justify-between"><span className="text-zinc-400">VELOCIDAD</span><strong className="text-white">{atkAvgSpeed.toFixed(0)}</strong></div>
+                </div>
+                <div className="w-full border-t border-cyan-950/80 pt-2.5 grid grid-cols-2 gap-2">
+                  <div className="p-2 rounded bg-[#03080e] border border-cyan-900/50">
+                    <span className="text-[10px] text-zinc-400 block">METAL</span>
+                    <span className="text-sm font-black text-amber-400">+{isVictory ? metal.toLocaleString() : 0}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-zinc-400 uppercase">POTENCIA</span>
-                    <strong className="text-white font-black">{computedAtkPower.toLocaleString()}</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-zinc-400 uppercase">VELOCIDAD DE COMBATE</span>
-                    <strong className="text-white font-black">{atkAvgSpeed.toFixed(0)}</strong>
+                  <div className="p-2 rounded bg-[#03080e] border border-cyan-900/50">
+                    <span className="text-[10px] text-zinc-400 block">CRISTAL</span>
+                    <span className="text-sm font-black text-purple-400">+{isVictory ? crystal.toLocaleString() : 0}</span>
                   </div>
                 </div>
-
-                <div className="w-full border-t border-cyan-950/80 pt-2.5 space-y-1.5">
-                  <span className="text-[10px] text-zinc-500 tracking-[0.2em] uppercase block">
-                    {isVictory ? 'RECURSOS ROBADOS' : 'RECURSOS OBTENIDOS'}
-                  </span>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="p-2 rounded bg-[#03080e] border border-cyan-900/50">
-                      <span className="text-[10px] text-zinc-400 block">METAL</span>
-                      <span className="text-sm font-black text-amber-400">+{isVictory ? metal.toLocaleString() : 0}</span>
-                    </div>
-                    <div className="p-2 rounded bg-[#03080e] border border-cyan-900/50">
-                      <span className="text-[10px] text-zinc-400 block">CRISTAL</span>
-                      <span className="text-sm font-black text-purple-400">+{isVictory ? crystal.toLocaleString() : 0}</span>
-                    </div>
+                <div className="w-full flex items-center gap-1.5">
+                  <button type="button" onClick={() => setAtkAssetOffset((o) => (o - 1 + attackerShips.length) % attackerShips.length)} className="p-1.5 rounded bg-[#050d14] border border-cyan-900/60 text-cyan-300 cursor-pointer"><ChevronLeft className="w-3.5 h-3.5" /></button>
+                  <div className="flex-1 grid grid-cols-2 gap-1.5">
+                    {atkWindow.map((s: any, idx: number) => (
+                      <div key={s?.id || idx} className="p-2 rounded bg-[#03080e] border border-cyan-500/40 text-left truncate">
+                        <div className="text-[10.5px] font-bold text-white truncate">{s?.name || `Unidad #${idx + 1}`}</div>
+                      </div>
+                    ))}
                   </div>
+                  <button type="button" onClick={() => setAtkAssetOffset((o) => (o + 1) % attackerShips.length)} className="p-1.5 rounded bg-[#050d14] border border-cyan-900/60 text-cyan-300 cursor-pointer"><ChevronRight className="w-3.5 h-3.5" /></button>
                 </div>
-
-                <div className="w-full border-t border-cyan-950/80 pt-2.5 space-y-1.5">
-                  <span className="text-[10px] text-zinc-500 tracking-[0.2em] uppercase block">ASSETS USADOS</span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setAtkAssetOffset((o) => (o - 1 + attackerShips.length) % attackerShips.length)}
-                      className="p-1.5 rounded bg-[#050d14] border border-cyan-900/60 text-cyan-300 hover:border-cyan-400 cursor-pointer"
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    </button>
-                    <div className="flex-1 grid grid-cols-2 gap-1.5">
-                      {atkWindow.map((s: any, idx: number) => (
-                        <div key={s?.id || idx} className="p-2 rounded bg-[#03080e] border border-cyan-500/40 text-left truncate">
-                          <div className="text-[10.5px] font-bold text-white truncate">{s?.name || `Unidad #${idx + 1}`}</div>
-                          <div className="h-[2px] w-full bg-cyan-400/80 mt-1 rounded-full" />
-                        </div>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setAtkAssetOffset((o) => (o + 1) % attackerShips.length)}
-                      className="p-1.5 rounded bg-[#050d14] border border-cyan-900/60 text-cyan-300 hover:border-cyan-400 cursor-pointer"
-                    >
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                <div className={`text-xl font-black tracking-widest uppercase ${isDraw ? 'text-cyan-300' : isVictory ? 'text-amber-400' : 'text-red-400'}`}>
+                  {isDraw ? 'EMPATE' : isVictory ? 'GANADOR' : 'PERDEDOR'}
                 </div>
-
-                <div className="pt-1">
-                  <div className={`text-xl font-black tracking-widest uppercase ${isDraw ? 'text-cyan-300' : isVictory ? 'text-amber-400' : 'text-red-400'}`}>
-                    {isDraw ? 'EMPATE' : isVictory ? 'GANADOR' : 'PERDEDOR'}
-                  </div>
-                  {isNoRankingPoints && (
-                    <span className="text-[10px] text-zinc-400 tracking-widest uppercase block">
-                      SIN PUNTOS DE RANKING
-                    </span>
-                  )}
-                </div>
+                {isNoRankingPoints && <span className="text-[10px] text-zinc-400 uppercase">SIN PUNTOS DE RANKING</span>}
               </div>
 
               <div className="md:pl-5 flex flex-col items-center gap-3">
-                <div className="w-16 h-16 rounded-xl bg-[#140509] border border-red-400/60 flex items-center justify-center shadow-[0_0_20px_rgba(239,68,68,0.2)]">
+                <div className="w-16 h-16 rounded-xl bg-[#140509] border border-red-400/60 flex items-center justify-center">
                   <Swords className="w-8 h-8 text-red-400" />
                 </div>
                 <div>
                   <span className="text-[10px] text-zinc-400 tracking-[0.2em] uppercase block">DEFENSOR</span>
                   <h4 className="text-base font-black text-red-400 tracking-wide">{defenderName}</h4>
                 </div>
-
                 <div className="w-full border-t border-red-950/60 pt-2.5 space-y-1.5 text-xs">
-                  <span className="text-[10px] text-zinc-500 tracking-[0.2em] uppercase block mb-1">STATS DE FLOTA</span>
-                  <div className="flex justify-between">
-                    <span className="text-zinc-400 uppercase">NAVES</span>
-                    <strong className="text-white font-black">{defenderShips.length}</strong>
+                  <div className="flex justify-between"><span className="text-zinc-400">NAVES</span><strong className="text-white">{defenderShips.length}</strong></div>
+                  <div className="flex justify-between"><span className="text-zinc-400">POTENCIA</span><strong className="text-white">{computedDefPower.toLocaleString()}</strong></div>
+                  <div className="flex justify-between"><span className="text-zinc-400">VELOCIDAD</span><strong className="text-white">{defAvgSpeed.toFixed(0)}</strong></div>
+                </div>
+                <div className="w-full border-t border-red-950/60 pt-2.5 grid grid-cols-2 gap-2">
+                  <div className="p-2 rounded bg-[#03080e] border border-red-950/60">
+                    <span className="text-[10px] text-zinc-400 block">METAL</span>
+                    <span className="text-sm font-black text-amber-400">-{isVictory ? metal.toLocaleString() : 0}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-zinc-400 uppercase">POTENCIA</span>
-                    <strong className="text-white font-black">{computedDefPower.toLocaleString()}</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-zinc-400 uppercase">VELOCIDAD DE COMBATE</span>
-                    <strong className="text-white font-black">{defAvgSpeed.toFixed(0)}</strong>
+                  <div className="p-2 rounded bg-[#03080e] border border-red-950/60">
+                    <span className="text-[10px] text-zinc-400 block">CRISTAL</span>
+                    <span className="text-sm font-black text-purple-400">-{isVictory ? crystal.toLocaleString() : 0}</span>
                   </div>
                 </div>
-
-                <div className="w-full border-t border-red-950/60 pt-2.5 space-y-1.5">
-                  <span className="text-[10px] text-zinc-500 tracking-[0.2em] uppercase block">RECURSOS PERDIDOS</span>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="p-2 rounded bg-[#03080e] border border-red-950/60">
-                      <span className="text-[10px] text-zinc-400 block">METAL</span>
-                      <span className="text-sm font-black text-amber-400">-{isVictory ? metal.toLocaleString() : 0}</span>
-                    </div>
-                    <div className="p-2 rounded bg-[#03080e] border border-red-950/60">
-                      <span className="text-[10px] text-zinc-400 block">CRISTAL</span>
-                      <span className="text-sm font-black text-purple-400">-{isVictory ? crystal.toLocaleString() : 0}</span>
-                    </div>
+                <div className="w-full flex items-center gap-1.5">
+                  <button type="button" onClick={() => setDefAssetOffset((o) => (o - 1 + defenderShips.length) % defenderShips.length)} className="p-1.5 rounded bg-[#050d14] border border-red-900/60 text-red-300 cursor-pointer"><ChevronLeft className="w-3.5 h-3.5" /></button>
+                  <div className="flex-1 grid grid-cols-2 gap-1.5">
+                    {defWindow.map((s: any, idx: number) => (
+                      <div key={s?.id || idx} className="p-2 rounded bg-[#03080e] border border-red-500/40 text-left truncate">
+                        <div className="text-[10.5px] font-bold text-white truncate">{s?.name || `Light Hunter #${idx + 1}`}</div>
+                      </div>
+                    ))}
                   </div>
+                  <button type="button" onClick={() => setDefAssetOffset((o) => (o + 1) % defenderShips.length)} className="p-1.5 rounded bg-[#050d14] border border-red-900/60 text-red-300 cursor-pointer"><ChevronRight className="w-3.5 h-3.5" /></button>
                 </div>
-
-                <div className="w-full border-t border-red-950/60 pt-2.5 space-y-1.5">
-                  <span className="text-[10px] text-zinc-500 tracking-[0.2em] uppercase block">ASSETS USADOS</span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setDefAssetOffset((o) => (o - 1 + defenderShips.length) % defenderShips.length)}
-                      className="p-1.5 rounded bg-[#050d14] border border-red-900/60 text-red-300 hover:border-red-400 cursor-pointer"
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    </button>
-                    <div className="flex-1 grid grid-cols-2 gap-1.5">
-                      {defWindow.map((s: any, idx: number) => (
-                        <div key={s?.id || idx} className="p-2 rounded bg-[#03080e] border border-red-500/40 text-left truncate">
-                          <div className="text-[10.5px] font-bold text-white truncate">{s?.name || `Light Hunter #${idx + 1}`}</div>
-                          <div className="h-[2px] w-full bg-red-400/80 mt-1 rounded-full" />
-                        </div>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setDefAssetOffset((o) => (o + 1) % defenderShips.length)}
-                      className="p-1.5 rounded bg-[#050d14] border border-red-900/60 text-red-300 hover:border-red-400 cursor-pointer"
-                    >
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="pt-1">
-                  <div className={`text-xl font-black tracking-widest uppercase ${isDraw ? 'text-cyan-300' : isVictory ? 'text-red-400' : 'text-amber-400'}`}>
-                    {isDraw ? 'EMPATE' : isVictory ? 'PERDEDOR' : 'GANADOR'}
-                  </div>
-                  {isNoRankingPoints && (
-                    <span className="text-[10px] text-zinc-400 tracking-widest uppercase block">
-                      SIN PUNTOS DE RANKING
-                    </span>
-                  )}
+                <div className={`text-xl font-black tracking-widest uppercase ${isDraw ? 'text-cyan-300' : isVictory ? 'text-red-400' : 'text-amber-400'}`}>
+                  {isDraw ? 'EMPATE' : isVictory ? 'PERDEDOR' : 'GANADOR'}
                 </div>
               </div>
             </div>
@@ -1338,24 +1308,12 @@ export const DominationView: React.FC<DominationViewProps> = ({
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: 'auto' }}
                   exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.25 }}
                   className="overflow-hidden border-t border-cyan-900/60 pt-3 space-y-3 text-left"
                 >
-                  <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    <div className="p-2 rounded-lg bg-black/60 border border-cyan-950 flex justify-between">
-                      <span className="text-zinc-400">ESCUDOS ABSORBIDOS</span>
-                      <strong className="text-cyan-300">{shieldAbsorbed.toLocaleString()}</strong>
-                    </div>
-                    <div className="p-2 rounded-lg bg-black/60 border border-red-950 flex justify-between">
-                      <span className="text-zinc-400">DAÑO A CASCO</span>
-                      <strong className="text-amber-300">{hullDamageTotal.toLocaleString()}</strong>
-                    </div>
-                  </div>
-
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                     {[
                       { title: 'FLOTA ATACANTE', list: attackerShips, isAttackerSide: true, border: 'border-cyan-900/60' },
-                      { title: 'FLOTA DEFENSORA (NPC PROTEGIDA)', list: defenderShips, isAttackerSide: false, border: 'border-red-900/60' },
+                      { title: 'FLOTA DEFENSORA', list: defenderShips, isAttackerSide: false, border: 'border-red-900/60' },
                     ].map((side) => (
                       <div key={side.title} className={`p-2.5 rounded-xl bg-black/65 border ${side.border} space-y-1.5`}>
                         <span className="text-[10px] font-black text-zinc-300 uppercase block">{side.title}</span>
@@ -1369,9 +1327,6 @@ export const DominationView: React.FC<DominationViewProps> = ({
                                 <span className="font-bold text-white truncate">{s?.name || `Nave #${idx + 1}`}</span>
                                 <span className={`px-1.5 py-0.5 rounded border text-[9px] font-black ${statusBadgeClass(st)}`}>{st}</span>
                               </div>
-                              <div className="h-1.5 w-full rounded-full bg-zinc-900 overflow-hidden">
-                                <div className={`h-full ${hpPct > 60 ? 'bg-emerald-400' : hpPct > 25 ? 'bg-amber-400' : 'bg-red-500'}`} style={{ width: `${hpPct}%` }} />
-                              </div>
                               <div className="flex justify-between text-[9.5px] text-zinc-400">
                                 <span>INTEGRIDAD: {hpPct}%</span>
                                 <span>DAÑO: {dmg.toLocaleString()}</span>
@@ -1382,17 +1337,15 @@ export const DominationView: React.FC<DominationViewProps> = ({
                       </div>
                     ))}
                   </div>
-
                   {activeSkillsList.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {activeSkillsList.map((sk: any, idx: number) => (
                         <span key={idx} className="px-2 py-0.5 rounded bg-purple-950/60 border border-purple-500/40 text-[10px] text-purple-200 font-bold uppercase">
-                          {typeof sk === 'string' ? sk : `${sk?.name || sk?.skill_key}${sk?.bonus != null ? ` (${sk.bonus})` : ''}`}
+                          {typeof sk === 'string' ? sk : `${sk?.name || sk?.skill_key}`}
                         </span>
                       ))}
                     </div>
                   )}
-
                   <div className="space-y-1.5">
                     {phases.map((ph) => (
                       <div key={ph.step} className={`p-2 rounded-lg bg-black/65 border ${ph.accent.split(' ')[0]} text-[10.5px]`}>
@@ -1410,7 +1363,7 @@ export const DominationView: React.FC<DominationViewProps> = ({
             <button
               type="button"
               onClick={() => { playSfx(880); setShowCombatDetails((v) => !v); }}
-              className="px-8 py-2 bg-gradient-to-r from-[#00d2ff] to-[#3a7bd5] hover:brightness-110 text-[#020810] font-black text-xs tracking-[0.2em] uppercase cursor-pointer transition-all hud-chamfer-sm shadow-[0_0_20px_rgba(0,210,255,0.4)]"
+              className="px-8 py-2 bg-gradient-to-r from-[#00d2ff] to-[#3a7bd5] text-[#020810] font-black text-xs tracking-[0.2em] uppercase cursor-pointer"
             >
               {showCombatDetails ? 'OCULTAR DETALLES' : 'MÁS DETALLES'}
             </button>
@@ -1423,7 +1376,7 @@ export const DominationView: React.FC<DominationViewProps> = ({
                 }
                 setCombatReport(null);
               }}
-              className="text-[11px] text-zinc-400 hover:text-white tracking-[0.25em] uppercase font-bold cursor-pointer py-1 transition-colors"
+              className="text-[11px] text-zinc-400 hover:text-white tracking-[0.25em] uppercase font-bold cursor-pointer py-1"
             >
               CERRAR INFORME
             </button>
@@ -1445,7 +1398,6 @@ export const DominationView: React.FC<DominationViewProps> = ({
 
   return (
     <div className="relative w-full h-full max-h-full flex flex-col overflow-hidden bg-[#04080e]/95 border border-cyan-500/35 rounded-md p-2 font-mono text-left select-none text-white gap-2">
-      {/* POPUP ARRASTRABLE ("DRAG AND MOVE") DE STATS Y SKILLS */}
       {popupMode !== 'OFF' && hoveredAsset && (
         <div
           onPointerDown={handlePopupPointerDown}
@@ -1461,58 +1413,32 @@ export const DominationView: React.FC<DominationViewProps> = ({
           <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-cyan-500/20 cursor-grab active:cursor-grabbing">
             <div className="flex items-center gap-1.5 text-[9px] font-black text-cyan-300 uppercase">
               <GripHorizontal className="w-3.5 h-3.5 text-cyan-400" />
-              <span>{popupMode === 'PINNED' ? 'FICHA FIJADA (CLICK EN ASSET) • ARRASTRAR' : 'ARRASTRAR FICHA'}</span>
+              <span>{popupMode === 'PINNED' ? 'FICHA FIJADA • ARRASTRAR' : 'ARRASTRAR FICHA'}</span>
             </div>
             <button
               type="button"
-              onClick={() => {
-                setHoveredAsset(null);
-                setShowHoveredSkills(false);
-              }}
+              onClick={() => { setHoveredAsset(null); setShowHoveredSkills(false); }}
               className="p-0.5 rounded text-zinc-400 hover:text-white cursor-pointer shrink-0"
-              title="Cerrar ficha"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
-
-          <div className="min-w-0">
-            <div className="text-xs font-black text-cyan-200 uppercase whitespace-normal break-words">
-              {hoveredAsset.title}
-            </div>
-            <div className="text-[9.5px] text-zinc-400 uppercase whitespace-normal break-words">
-              {hoveredAsset.subtitle}
-            </div>
-          </div>
-
+          <div className="text-xs font-black text-cyan-200 uppercase break-words">{hoveredAsset.title}</div>
+          <div className="text-[9.5px] text-zinc-400 uppercase break-words">{hoveredAsset.subtitle}</div>
           <div className="grid grid-cols-2 gap-1 text-[10px] my-2">
             {hoveredAsset.stats.map(st => (
-              <div
-                key={st.label}
-                className="flex justify-between items-center bg-[#040910] border border-cyan-500/15 rounded px-1.5 py-0.5"
-              >
+              <div key={st.label} className="flex justify-between items-center bg-[#040910] border border-cyan-500/15 rounded px-1.5 py-0.5">
                 <span className="text-zinc-400">{st.label}</span>
                 <strong className="text-cyan-200">{st.value}</strong>
               </div>
             ))}
           </div>
-
           <div className="border-t border-cyan-500/20 pt-2 flex items-center justify-between gap-2">
-            <span className="text-[9px] font-black text-amber-300 uppercase">
-              SKILLS ({hoveredAsset.skills.length})
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                playSfx(660);
-                setShowHoveredSkills(v => !v);
-              }}
-              className="px-2 py-0.5 rounded bg-purple-950/80 hover:bg-purple-900 border border-purple-400/60 text-[9px] font-black text-purple-200 uppercase cursor-pointer"
-            >
+            <span className="text-[9px] font-black text-amber-300 uppercase">SKILLS ({hoveredAsset.skills.length})</span>
+            <button type="button" onClick={() => { playSfx(660); setShowHoveredSkills(v => !v); }} className="px-2 py-0.5 rounded bg-purple-950/80 border border-purple-400/60 text-[9px] font-black text-purple-200 uppercase cursor-pointer">
               {showHoveredSkills ? 'OCULTAR SKILLS' : 'VER SKILLS'}
             </button>
           </div>
-
           {showHoveredSkills && (
             <div className="mt-2 pt-1.5 border-t border-purple-500/20 space-y-2">
               {hoveredAsset.skills.length === 0 ? (
@@ -1520,50 +1446,10 @@ export const DominationView: React.FC<DominationViewProps> = ({
               ) : (
                 hoveredAsset.skills.map((sk, idx) => {
                   const info = analyzeSkillText(sk);
-                  const badgeStyle =
-                    info.badgeTone === 'condition'
-                      ? 'bg-cyan-950/90 border-cyan-500/60 text-cyan-200'
-                      : info.badgeTone === 'debuff'
-                      ? 'bg-rose-950/90 border-rose-500/60 text-rose-200'
-                      : info.badgeTone === 'status'
-                      ? 'bg-zinc-900 border-zinc-600 text-zinc-300'
-                      : 'bg-emerald-950/90 border-emerald-500/60 text-emerald-200';
-
                   return (
-                    <div
-                      key={idx}
-                      className="p-2.5 rounded-lg bg-purple-950/65 border border-purple-500/45 space-y-1.5 text-left"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-1">
-                        <span className={`px-1.5 py-0.5 rounded border text-[8.5px] font-black uppercase ${badgeStyle}`}>
-                          {info.badgeLabel}
-                        </span>
-                        {info.numericMentions.length > 0 && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-950/90 border border-amber-500/50 text-[8.5px] font-black text-amber-200 uppercase">
-                            VALOR: {info.numericMentions.join(' • ')}
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="text-[9.5px] text-white uppercase whitespace-normal break-words leading-relaxed">
-                        {info.description}
-                      </p>
-
-                      <div className="flex flex-wrap items-center gap-1 pt-0.5 border-t border-purple-500/25 text-[8px] uppercase">
-                        <span className="text-purple-300 font-bold">AFECTA A:</span>
-                        {info.affectedEffects.length === 0 ? (
-                          <span className="text-zinc-300">REGLA / DESCRIPCIÓN GENERAL</span>
-                        ) : (
-                          info.affectedEffects.map(eff => (
-                            <span
-                              key={eff}
-                              className="px-1.5 py-0.5 rounded bg-black/65 border border-purple-400/35 text-purple-200 font-bold"
-                            >
-                              {eff}
-                            </span>
-                          ))
-                        )}
-                      </div>
+                    <div key={idx} className="p-2.5 rounded-lg bg-purple-950/65 border border-purple-500/45 space-y-1 text-left">
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-950/90 border border-emerald-500/60 text-emerald-200 text-[8.5px] font-black uppercase">{info.badgeLabel}</span>
+                      <p className="text-[9.5px] text-white uppercase leading-relaxed">{info.description}</p>
                     </div>
                   );
                 })
@@ -1573,16 +1459,10 @@ export const DominationView: React.FC<DominationViewProps> = ({
         </div>
       )}
 
-      {/* HEADER */}
       <div className="min-h-[48px] shrink-0 bg-[#050d16] border border-cyan-500/30 rounded px-3 py-1.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           {onBack && (
-            <button
-              type="button"
-              onClick={() => { playSfx(440); onBack(); }}
-              className="w-7 h-7 rounded bg-[#040910] border border-cyan-500/25 hover:border-cyan-300 flex items-center justify-center text-cyan-300 cursor-pointer shrink-0"
-              title="Volver"
-            >
+            <button type="button" onClick={() => { playSfx(440); onBack(); }} className="w-7 h-7 rounded bg-[#040910] border border-cyan-500/25 hover:border-cyan-300 flex items-center justify-center text-cyan-300 cursor-pointer shrink-0">
               <ChevronLeft className="w-4 h-4" />
             </button>
           )}
@@ -1597,59 +1477,16 @@ export const DominationView: React.FC<DominationViewProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => { playSfx(660); setActiveSubTab('OPERATIONS'); }}
-            className={`px-3 py-1.5 rounded text-[10px] font-black tracking-wider uppercase cursor-pointer border transition-colors ${
-              activeSubTab === 'OPERATIONS'
-                ? 'bg-[#082030] border-cyan-400 text-cyan-200'
-                : 'bg-[#040910] border-cyan-500/25 text-zinc-400 hover:text-white'
-            }`}
-          >
+          <button type="button" onClick={() => { playSfx(660); setActiveSubTab('OPERATIONS'); }} className={`px-3 py-1.5 rounded text-[10px] font-black tracking-wider uppercase cursor-pointer border ${activeSubTab === 'OPERATIONS' ? 'bg-[#082030] border-cyan-400 text-cyan-200' : 'bg-[#040910] border-cyan-500/25 text-zinc-400 hover:text-white'}`}>
             A OPERACIONES PVP
           </button>
-
-          <button
-            type="button"
-            onClick={handleCyclePopupMode}
-            title="Alternar modo de ficha: AUTO (hover), FIJADA (click en asset y abierta hasta cerrar manualmente) o OFF (deshabilitada)"
-            className={`px-3 py-1.5 rounded text-[10px] font-black tracking-wider uppercase cursor-pointer border transition-colors ${
-              popupMode === 'PINNED'
-                ? 'bg-purple-950/80 border-purple-400 text-purple-200'
-                : popupMode === 'OFF'
-                ? 'bg-zinc-900 border-zinc-600 text-zinc-400'
-                : 'bg-[#040910] border-cyan-500/25 text-cyan-300 hover:border-cyan-400'
-            }`}
-          >
+          <button type="button" onClick={handleCyclePopupMode} className={`px-3 py-1.5 rounded text-[10px] font-black tracking-wider uppercase cursor-pointer border ${popupMode === 'PINNED' ? 'bg-purple-950/80 border-purple-400 text-purple-200' : popupMode === 'OFF' ? 'bg-zinc-900 border-zinc-600 text-zinc-400' : 'bg-[#040910] border-cyan-500/25 text-cyan-300 hover:border-cyan-400'}`}>
             {popupModeLabel}
           </button>
-
-          <button
-            type="button"
-            onClick={handleOpenRankingsTab}
-            className={`px-3 py-1.5 rounded text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
-              activeSubTab === 'RANKINGS'
-                ? 'bg-amber-950/70 border-amber-400 text-amber-300'
-                : 'bg-[#040910] border-cyan-500/25 text-zinc-300 hover:text-white'
-            }`}
-          >
+          <button type="button" onClick={handleOpenRankingsTab} className={`px-3 py-1.5 rounded text-[10px] font-bold tracking-wider uppercase cursor-pointer border ${activeSubTab === 'RANKINGS' ? 'bg-amber-950/70 border-amber-400 text-amber-300' : 'bg-[#040910] border-cyan-500/25 text-zinc-300 hover:text-white'}`}>
             RANKINGS
           </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              playSfx(660);
-              if (activeSubTab === 'RANKINGS') {
-                loadLeaderboardOnce(true);
-              } else {
-                syncDominationData();
-              }
-            }}
-            disabled={isLoading || isLoadingLeaderboard}
-            className="p-1.5 rounded bg-[#040910] border border-cyan-500/25 text-cyan-300 hover:border-cyan-300 cursor-pointer disabled:opacity-40"
-            title="Sincronizar"
-          >
+          <button type="button" onClick={() => { playSfx(660); if (activeSubTab === 'RANKINGS') loadLeaderboardOnce(true); else syncDominationData(); }} disabled={isLoading || isLoadingLeaderboard} className="p-1.5 rounded bg-[#040910] border border-cyan-500/25 text-cyan-300 hover:border-cyan-300 cursor-pointer disabled:opacity-40">
             <RefreshCw className={`w-4 h-4 ${(isLoading || isLoadingLeaderboard) ? 'animate-spin' : ''}`} />
           </button>
         </div>
@@ -1661,70 +1498,39 @@ export const DominationView: React.FC<DominationViewProps> = ({
             <span className="text-xs font-black text-amber-300 uppercase tracking-widest flex items-center gap-1.5">
               <Trophy className="w-4 h-4" /> CLASIFICACIÓN GLOBAL PVP Y DOMINACIÓN (TOP 50)
             </span>
-            <span className="text-[10px] text-zinc-400 uppercase">CARGA BAJO DEMANDA</span>
           </div>
-
-          {leaderboardError && (
-            <div className="p-2 bg-red-950/50 border border-red-500/60 rounded text-xs text-red-300 uppercase mb-2">
-              {leaderboardError}
-            </div>
-          )}
-
+          {leaderboardError && <div className="p-2 bg-red-950/50 border border-red-500/60 rounded text-xs text-red-300 uppercase mb-2">{leaderboardError}</div>}
           <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar space-y-1.5">
             {isLoadingLeaderboard ? (
-              <div className="p-8 text-center text-cyan-300 text-xs uppercase">
-                SINCRONIZANDO CLASIFICACIÓN...
-              </div>
+              <div className="p-8 text-center text-cyan-300 text-xs uppercase">SINCRONIZANDO CLASIFICACIÓN...</div>
             ) : leaderboard.length === 0 ? (
-              <div className="p-8 text-center text-zinc-500 text-xs uppercase">
-                SIN REGISTROS EN LA CLASIFICACIÓN
-              </div>
+              <div className="p-8 text-center text-zinc-500 text-xs uppercase">SIN REGISTROS EN LA CLASIFICACIÓN</div>
             ) : (
-              leaderboard.map((entry, idx) => {
-                const rankNum = entry.rank || idx + 1;
-                const isMe = currentUserId && entry.user_id === currentUserId;
-                return (
-                  <div
-                    key={`${entry.user_id}-${idx}`}
-                    className={`px-3 py-2 rounded border flex items-center justify-between gap-2 text-xs ${
-                      isMe
-                        ? 'bg-[#081c2b] border-cyan-400'
-                        : 'bg-[#040910] border-cyan-500/15'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-black text-amber-300">#{rankNum}</span>
-                      <div className="w-6 h-6 rounded bg-[#050d16] border border-cyan-500/25 overflow-hidden shrink-0">
-                        <CachedImage
-                          src={normalizeStorageUrl(entry.avatar_url || '')}
-                          fallbackSrc={FALLBACK_HOLOGRAM_SVG}
-                          alt={entry.username || 'Comandante'}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                      <span className="font-bold text-white uppercase truncate">{entry.username}</span>
+              leaderboard.map((entry, idx) => (
+                <div key={`${entry.user_id}-${idx}`} className="px-3 py-2 rounded border bg-[#040910] border-cyan-500/15 flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-black text-amber-300">#{entry.rank || idx + 1}</span>
+                    <div className="w-6 h-6 rounded bg-[#050d16] border border-cyan-500/25 overflow-hidden shrink-0">
+                      <CachedImage src={normalizeStorageUrl(entry.avatar_url || '')} fallbackSrc={FALLBACK_HOLOGRAM_SVG} alt={entry.username || 'Comandante'} className="w-full h-full object-cover" />
                     </div>
-                    <div className="flex items-center gap-4 shrink-0">
-                      <span className="text-amber-300 font-black">{entry.pvp_rating.toLocaleString()} PTS</span>
-                      <span className="text-emerald-400">{entry.wins}V</span>
-                      <span className="text-rose-400">{entry.losses}D</span>
-                      <span className="text-cyan-300">{entry.stars_dominated} ★</span>
-                    </div>
+                    <span className="font-bold text-white uppercase truncate">{entry.username}</span>
                   </div>
-                );
-              })
+                  <div className="flex items-center gap-4 shrink-0">
+                    <span className="text-amber-300 font-black">{entry.pvp_rating.toLocaleString()} PTS</span>
+                    <span className="text-emerald-400">{entry.wins}V</span>
+                    <span className="text-rose-400">{entry.losses}D</span>
+                    <span className="text-cyan-300">{entry.stars_dominated} ★</span>
+                  </div>
+                </div>
+              ))
             )}
           </div>
         </div>
       ) : (
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2 overflow-hidden">
-          {/* IZQUIERDA (3 cols): CATEGORÍAS REALES + OBJETIVO + RECOMPENSA + DESPLEGAR */}
           <div className="lg:col-span-3 h-full min-h-0 bg-[#050d16] border border-cyan-500/30 rounded p-2.5 flex flex-col justify-between gap-2 overflow-hidden">
             <div className="space-y-1.5 shrink-0">
-              <div className="text-[10px] font-black tracking-[0.16em] text-cyan-300 uppercase">
-                SELECCIONAR CATEGORÍA
-              </div>
-
+              <div className="text-[10px] font-black tracking-[0.16em] text-cyan-300 uppercase">SELECCIONAR CATEGORÍA</div>
               <div className="space-y-1">
                 {(
                   [
@@ -1738,19 +1544,7 @@ export const DominationView: React.FC<DominationViewProps> = ({
                   const IconComp = cat.icon;
                   const active = selectedCategory === cat.id;
                   return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => {
-                        playSfx(660);
-                        setSelectedCategory(cat.id);
-                      }}
-                      className={`w-full rounded border px-2.5 py-1.5 flex items-center gap-2 text-[10px] font-black uppercase cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-[#082234] border-cyan-400 text-cyan-200'
-                          : 'bg-[#040910] border-cyan-500/15 text-zinc-300 hover:border-cyan-400/40'
-                      }`}
-                    >
+                    <button key={cat.id} type="button" onClick={() => { playSfx(660); setSelectedCategory(cat.id); }} className={`w-full rounded border px-2.5 py-1.5 flex items-center gap-2 text-[10px] font-black uppercase cursor-pointer ${active ? 'bg-[#082234] border-cyan-400 text-cyan-200' : 'bg-[#040910] border-cyan-500/15 text-zinc-300 hover:border-cyan-400/40'}`}>
                       <IconComp className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
                       <span className="truncate">{cat.label}</span>
                     </button>
@@ -1759,29 +1553,13 @@ export const DominationView: React.FC<DominationViewProps> = ({
               </div>
             </div>
 
-            {/* Selector de objetivo estelar */}
             <div className="flex-1 min-h-0 flex flex-col gap-1 overflow-hidden">
-              <span className="text-[9.5px] font-black tracking-[0.14em] text-cyan-300/85 uppercase shrink-0">
-                OBJETIVO ({sectorCards.length})
-              </span>
+              <span className="text-[9.5px] font-black tracking-[0.14em] text-cyan-300/85 uppercase shrink-0">OBJETIVO ({sectorCards.length})</span>
               <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-0.5 custom-scrollbar">
                 {sectorCards.map(card => {
                   const isPicked = activeSectorCard?.star.star_id === card.star.star_id;
                   return (
-                    <button
-                      key={card.star.star_id}
-                      type="button"
-                      data-tutorial-id={isTutActive && card.star.star_id === TUTORIAL_NPC_STAR_ID ? 'gd-tut-domination-npc-star' : undefined}
-                      onClick={() => {
-                        playSfx(660);
-                        setSelectedStar(card.star);
-                      }}
-                      className={`w-full rounded border px-2 py-1.5 text-left cursor-pointer transition-colors ${
-                        isPicked
-                          ? 'bg-[#082234] border-cyan-400 text-white'
-                          : 'bg-[#040910] border-cyan-500/15 text-zinc-300 hover:border-cyan-400/40'
-                      }`}
-                    >
+                    <button key={card.star.star_id} type="button" data-tutorial-id={isTutActive && card.star.star_id === TUTORIAL_NPC_STAR_ID ? 'gd-tut-domination-npc-star' : undefined} onClick={() => { playSfx(660); setSelectedStar(card.star); }} className={`w-full rounded border px-2 py-1.5 text-left cursor-pointer ${isPicked ? 'bg-[#082234] border-cyan-400 text-white' : 'bg-[#040910] border-cyan-500/15 text-zinc-300 hover:border-cyan-400/40'}`}>
                       <div className="text-[10px] font-black truncate">{card.titleLabel}</div>
                       <div className="flex justify-between text-[8.5px] text-zinc-400 mt-0.5">
                         <span>DEF: {card.defensePower}</span>
@@ -1793,173 +1571,72 @@ export const DominationView: React.FC<DominationViewProps> = ({
               </div>
             </div>
 
-            {/* Recompensa por carga (máx 100) y botón de despliegue */}
             <div className="shrink-0 space-y-1.5 border-t border-cyan-500/20 pt-2">
               <div className="bg-[#040910] border border-cyan-500/15 rounded p-2 space-y-1 text-[10px]">
-                <div className="text-[8.5px] font-black tracking-[0.14em] text-cyan-300/80 uppercase">
-                  RECOMPENSA (CARGA: {totalFleetCargo.toLocaleString()})
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-zinc-400">Metal (máx 100):</span>
-                  <strong className="text-amber-300">
-                    +{activeSectorCard?.metalReward ?? computeCargoResourceReward(totalFleetCargo, 1)}
-                  </strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-zinc-400">Cristal (máx 100):</span>
-                  <strong className="text-purple-300">
-                    +{activeSectorCard?.crystalReward ?? computeCargoResourceReward(totalFleetCargo, 0.85)}
-                  </strong>
-                </div>
+                <div className="text-[8.5px] font-black tracking-[0.14em] text-cyan-300/80 uppercase">RECOMPENSA (CARGA: {totalFleetCargo.toLocaleString()})</div>
+                <div className="flex justify-between"><span className="text-zinc-400">Metal (máx 100):</span><strong className="text-amber-300">+{activeSectorCard?.metalReward ?? computeCargoResourceReward(totalFleetCargo, 1)}</strong></div>
+                <div className="flex justify-between"><span className="text-zinc-400">Cristal (máx 100):</span><strong className="text-purple-300">+{activeSectorCard?.crystalReward ?? computeCargoResourceReward(totalFleetCargo, 0.85)}</strong></div>
               </div>
-
               {actionError && (
                 <div className="px-2 py-1 bg-red-950/70 border border-red-500/70 rounded flex items-center gap-1 text-[9px] text-red-200 uppercase">
                   <AlertTriangle className="w-3 h-3 text-red-400 shrink-0" />
                   <span className="truncate">{actionError}</span>
                 </div>
               )}
-
-              <button
-                type="button"
-                data-tutorial-id="gd-tut-domination-launch"
-                disabled={isLaunching}
-                onClick={handleLaunchDomination}
-                className="w-full py-2.5 rounded bg-gradient-to-r from-teal-400 to-sky-500 hover:brightness-110 disabled:opacity-50 text-[#04080e] font-black text-[10.5px] tracking-[0.16em] uppercase cursor-pointer transition-all"
-              >
-                {isLaunching
-                  ? 'DESPLEGANDO...'
-                  : `DESPLEGAR COMBATE (${selectedShipIds.length})`}
+              <button type="button" data-tutorial-id="gd-tut-domination-launch" disabled={isLaunching} onClick={handleLaunchDomination} className="w-full py-2.5 rounded bg-gradient-to-r from-teal-400 to-sky-500 hover:brightness-110 disabled:opacity-50 text-[#04080e] font-black text-[10.5px] tracking-[0.16em] uppercase cursor-pointer">
+                {isLaunching ? 'DESPLEGANDO...' : `DESPLEGAR COMBATE (${selectedShipIds.length})`}
               </button>
             </div>
           </div>
 
-          {/* DERECHA (9 cols): DISPONIBLES + ACTIVOS SELECCIONADOS + STATS TOTALES */}
           <div className="lg:col-span-9 h-full min-h-0 flex flex-col gap-2 pr-10 sm:pr-12 overflow-hidden">
-            {/* PANEL SUPERIOR: DISPONIBLES POR CATEGORÍA */}
             <div className="h-[52%] min-h-[165px] bg-[#050d16] border border-cyan-500/30 rounded p-2.5 flex flex-col gap-2 overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-black tracking-[0.14em] text-cyan-300 uppercase">
-                    DISPONIBLES: {selectedCategory} ({currentCategoryCount})
-                  </span>
-                  <span className="text-[9.5px] text-zinc-400 uppercase hidden sm:inline">
-                    • PODER: <strong className="text-cyan-200">{fleetPower.toLocaleString()}</strong>
-                  </span>
+                  <span className="text-[11px] font-black tracking-[0.14em] text-cyan-300 uppercase">DISPONIBLES: {selectedCategory} ({currentCategoryCount})</span>
+                  <span className="text-[9.5px] text-zinc-400 uppercase hidden sm:inline">• PODER: <strong className="text-cyan-200">{fleetPower.toLocaleString()}</strong></span>
                 </div>
-
                 <div className="relative w-44 sm:w-56">
                   <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchAssetQuery}
-                    onChange={(e) => setSearchAssetQuery(e.target.value)}
-                    placeholder="BUSCAR POR NOMBRE..."
-                    className="w-full bg-[#040910] border border-cyan-500/25 focus:border-cyan-400 rounded py-1 pl-7 pr-2.5 text-[10px] text-white placeholder-zinc-500 uppercase outline-none"
-                  />
+                  <input type="text" value={searchAssetQuery} onChange={(e) => setSearchAssetQuery(e.target.value)} placeholder="BUSCAR POR NOMBRE..." className="w-full bg-[#040910] border border-cyan-500/25 focus:border-cyan-400 rounded py-1 pl-7 pr-2.5 text-[10px] text-white placeholder-zinc-500 uppercase outline-none" />
                 </div>
               </div>
 
               <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 custom-scrollbar">
                 {selectedCategory === 'FLOTA' ? (
                   filteredFleets.length === 0 ? (
-                    <div className="h-full flex items-center justify-center text-[10.5px] text-zinc-500 uppercase">
-                      NO HAY FLOTAS REGISTRADAS EN TU PERFIL
-                    </div>
+                    <div className="h-full flex items-center justify-center text-[10.5px] text-zinc-500 uppercase">NO HAY FLOTAS REGISTRADAS EN TU PERFIL</div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                      {filteredFleets.map(fleet => {
-                        const isPicked = selectedFleetId === fleet.id;
-                        return (
-                          <button
-                            key={fleet.id}
-                            type="button"
-                            onClick={() => handleSelectFleetPreset(fleet)}
-                            className={`rounded border px-3 py-2 flex flex-col justify-between gap-1 text-left cursor-pointer transition-all ${
-                              isPicked
-                                ? 'bg-[#082234] border-cyan-400 shadow-[inset_0_0_10px_rgba(0,242,255,0.18)]'
-                                : 'bg-[#040910] border-cyan-500/15 hover:border-cyan-400/45'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-black text-white uppercase truncate">
-                                {fleet.name}
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded bg-[#071521] border border-cyan-500/25 text-[8.5px] font-black text-cyan-200 shrink-0">
-                                {fleet.ship_ids.length} NAVES
-                              </span>
-                            </div>
-                            <span className="text-[9px] text-cyan-300 font-bold uppercase">
-                              PODER: {fleet.total_power_score.toLocaleString()} POW
-                            </span>
-                          </button>
-                        );
-                      })}
+                      {filteredFleets.map(fleet => (
+                        <button key={fleet.id} type="button" onClick={() => handleSelectFleetPreset(fleet)} className={`rounded border px-3 py-2 flex flex-col justify-between gap-1 text-left cursor-pointer ${selectedFleetId === fleet.id ? 'bg-[#082234] border-cyan-400' : 'bg-[#040910] border-cyan-500/15 hover:border-cyan-400/45'}`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-black text-white uppercase truncate">{fleet.name}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-[#071521] border border-cyan-500/25 text-[8.5px] font-black text-cyan-200">{fleet.ship_ids.length} NAVES</span>
+                          </div>
+                          <span className="text-[9px] text-cyan-300 font-bold uppercase">PODER: {fleet.total_power_score.toLocaleString()} POW</span>
+                        </button>
+                      ))}
                     </div>
                   )
                 ) : filteredCategoryItems.length === 0 ? (
-                  <div className="h-full flex items-center justify-center text-[10.5px] text-zinc-500 uppercase">
-                    NO HAY ACTIVOS EN {selectedCategory}
-                  </div>
+                  <div className="h-full flex items-center justify-center text-[10.5px] text-zinc-500 uppercase">NO HAY ACTIVOS EN {selectedCategory}</div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2">
                     {filteredCategoryItems.map(item => {
-                      const isPicked =
-                        item.category === 'NAVES'
-                          ? selectedShipIds.includes(item.id)
-                          : item.category === 'ASTROBOTS'
-                          ? selectedAstrobotIds.includes(item.id)
-                          : item.category === 'TOOLS'
-                          ? selectedToolIds.includes(item.id)
-                          : selectedConsumableId === item.id;
-
+                      const isPicked = item.category === 'NAVES' ? selectedShipIds.includes(item.id) : item.category === 'ASTROBOTS' ? selectedAstrobotIds.includes(item.id) : item.category === 'TOOLS' ? selectedToolIds.includes(item.id) : selectedConsumableId === item.id;
                       return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          disabled={!item.is_available}
-                          onMouseEnter={() => handleHoverAsset(buildAssetHoverInfo(item))}
-                          onClick={() => toggleAssetByCategory(item)}
-                          className={`rounded border px-2.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
-                            isPicked
-                              ? 'bg-[#082234] border-cyan-400 shadow-[inset_0_0_10px_rgba(0,242,255,0.18)]'
-                              : 'bg-[#040910] border-cyan-500/15 hover:border-cyan-400/45'
-                          }`}
-                        >
+                        <button key={item.id} type="button" disabled={!item.is_available} onMouseEnter={() => handleHoverAsset(buildAssetHoverInfo(item))} onClick={() => toggleAssetByCategory(item)} className={`rounded border px-2.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-45 ${isPicked ? 'bg-[#082234] border-cyan-400' : 'bg-[#040910] border-cyan-500/15 hover:border-cyan-400/45'}`}>
                           <div className="flex items-center gap-2 min-w-0">
                             <div className="w-8 h-8 rounded bg-[#050d16] border border-cyan-500/20 overflow-hidden shrink-0 flex items-center justify-center">
-                              <CachedImage
-                                src={item.avatar_url}
-                                fallbackSrc={FALLBACK_HOLOGRAM_SVG}
-                                alt={item.name}
-                                className="w-full h-full object-cover"
-                              />
+                              <CachedImage src={item.avatar_url} fallbackSrc={FALLBACK_HOLOGRAM_SVG} alt={item.name} className="w-full h-full object-cover" />
                             </div>
                             <div className="min-w-0">
-                              <div className="text-[11px] font-black text-white truncate">
-                                {item.name}
-                              </div>
-                              <div className="text-[8.5px] text-zinc-400 uppercase truncate flex items-center gap-1">
-                                <span>{upperSafe(item.rarity)}</span>
-                                {item.power > 0 && (
-                                  <>
-                                    <span>•</span>
-                                    <span className="text-cyan-300 font-bold flex items-center gap-0.5">
-                                      <Layers className="w-2.5 h-2.5" /> {item.power}
-                                    </span>
-                                  </>
-                                )}
-                              </div>
+                              <div className="text-[11px] font-black text-white truncate">{item.name}</div>
+                              <div className="text-[8.5px] text-zinc-400 uppercase truncate">{upperSafe(item.rarity)}</div>
                             </div>
                           </div>
-
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 ${
-                              isPicked
-                                ? 'bg-cyan-400 text-[#04080e]'
-                                : 'bg-[#0b1520] text-amber-300 border border-amber-500/25'
-                            }`}
-                          >
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 ${isPicked ? 'bg-cyan-400 text-[#04080e]' : 'bg-[#0b1520] text-amber-300 border border-amber-500/25'}`}>
                             {isPicked ? '✓' : `x${item.quantity}`}
                           </span>
                         </button>
@@ -1970,170 +1647,42 @@ export const DominationView: React.FC<DominationViewProps> = ({
               </div>
             </div>
 
-            {/* PANEL INFERIOR: ACTIVOS SELECCIONADOS + STATS TOTALES DE LA FLOTA */}
             <div className="flex-1 min-h-[165px] bg-[#050d16] border border-cyan-500/30 rounded p-2.5 flex flex-col gap-2 overflow-hidden">
               <div className="flex items-center justify-between text-[10.5px] font-black tracking-[0.14em] uppercase leading-none shrink-0">
-                <span className="text-cyan-300">
-                  ACTIVOS SELECCIONADOS PARA DESPLIEGUE (
-                  {selectedUnitsList.length + selectedExtrasList.length})
-                </span>
-                <span className="text-[9.5px] text-zinc-400">
-                  SEGUIMIENTO EN EXPEDITIONS IN FLIGHT
-                </span>
+                <span className="text-cyan-300">ACTIVOS SELECCIONADOS PARA DESPLIEGUE ({selectedUnitsList.length + selectedExtrasList.length})</span>
+                <span className="text-[9.5px] text-zinc-400">CONTRAATAQUE NPC: CADA 10 MIN</span>
               </div>
-
               <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-2 overflow-hidden">
-                {/* CUADROS / TARJETAS DE UNIDADES SELECCIONADAS (8 cols) */}
                 <div className="md:col-span-8 bg-[#040910] border border-cyan-500/20 rounded p-2 flex flex-col overflow-hidden">
-                  <span className="text-[9.5px] font-black text-cyan-300/90 uppercase mb-1.5 shrink-0">
-                    UNIDADES SELECCIONADAS ({selectedUnitsList.length})
-                  </span>
-                  <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 custom-scrollbar">
-                    {selectedUnitsList.length === 0 ? (
-                      <div className="h-full flex items-center justify-center text-[10px] text-zinc-500 uppercase">
-                        SIN UNIDADES SELECCIONADAS
+                  <span className="text-[9.5px] font-black text-cyan-300/90 uppercase mb-1.5 shrink-0">UNIDADES SELECCIONADAS ({selectedUnitsList.length})</span>
+                  <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5 custom-scrollbar">
+                    {selectedUnitsList.map(unit => (
+                      <div key={unit.id} onMouseEnter={() => handleHoverAsset(buildAssetHoverInfo(unit))} onClick={() => handleClickAssetPopup(buildAssetHoverInfo(unit))} className="rounded border border-cyan-400/50 bg-[#071826] p-2 flex items-center justify-between gap-2 cursor-pointer">
+                        <div className="min-w-0">
+                          <div className="text-[10.5px] font-black text-white truncate">{unit.name}</div>
+                          <div className="text-[8.5px] text-amber-300 uppercase">CARGA: {getAssetCargo(unit)} U</div>
+                        </div>
+                        <button type="button" onClick={(e) => { e.stopPropagation(); toggleAssetByCategory(unit); }} className="p-1 rounded bg-[#040910] border border-cyan-500/25 text-zinc-300 hover:text-rose-300 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
                       </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-                        {selectedUnitsList.map(unit => (
-                          <div
-                            key={unit.id}
-                            onMouseEnter={() => handleHoverAsset(buildAssetHoverInfo(unit))}
-                            onClick={() => handleClickAssetPopup(buildAssetHoverInfo(unit))}
-                            className="rounded border border-cyan-400/50 bg-[#071826] p-2 flex items-center justify-between gap-2 cursor-pointer"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <div className="w-8 h-8 rounded bg-[#040910] border border-cyan-500/30 overflow-hidden shrink-0 flex items-center justify-center">
-                                <CachedImage
-                                  src={unit.avatar_url}
-                                  fallbackSrc={FALLBACK_HOLOGRAM_SVG}
-                                  alt={unit.name}
-                                  className="w-full h-full object-cover"
-                                />
-                              </div>
-                              <div className="min-w-0">
-                                <div className="text-[10.5px] font-black text-white truncate">
-                                  {unit.name}
-                                </div>
-                                <div className="text-[8.5px] text-cyan-200/80 uppercase truncate flex items-center gap-1.5 mt-0.5">
-                                  <span className="flex items-center gap-0.5">
-                                    <Layers className="w-2.5 h-2.5 text-cyan-300" /> {unit.power}
-                                  </span>
-                                  <span className="flex items-center gap-0.5">
-                                    <Shield className="w-2.5 h-2.5 text-sky-300" /> {unit.shield}
-                                  </span>
-                                  <span className="flex items-center gap-0.5 text-amber-300">
-                                    <Package className="w-2.5 h-2.5" /> {getAssetCargo(unit)}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleAssetByCategory(unit);
-                              }}
-                              className="p-1 rounded bg-[#040910] border border-cyan-500/25 hover:border-rose-400 text-zinc-300 hover:text-rose-300 cursor-pointer shrink-0"
-                              title="Quitar unidad"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    ))}
                   </div>
                 </div>
-
-                {/* TOOLS & CONSUMIBLES SELECCIONADOS (4 cols) */}
                 <div className="md:col-span-4 bg-[#040910] border border-amber-500/20 rounded p-2 flex flex-col overflow-hidden">
-                  <span className="text-[9.5px] font-black text-amber-300/90 uppercase mb-1.5 shrink-0">
-                    TOOLS &amp; CONSUMIBLES ({selectedExtrasList.length})
-                  </span>
+                  <span className="text-[9.5px] font-black text-amber-300/90 uppercase mb-1.5 shrink-0">TOOLS & CONSUMIBLES ({selectedExtrasList.length})</span>
                   <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5 custom-scrollbar">
-                    {selectedExtrasList.length === 0 ? (
-                      <div className="h-full flex items-center justify-center text-[10px] text-zinc-500 uppercase text-center">
-                        SIN TOOLS NI CONSUMIBLES
+                    {selectedExtrasList.map(ext => (
+                      <div key={ext.id} onMouseEnter={() => handleHoverAsset(buildAssetHoverInfo(ext))} onClick={() => handleClickAssetPopup(buildAssetHoverInfo(ext))} className="w-full rounded border border-amber-400/60 bg-[#171105] p-2 flex items-center justify-between gap-2 cursor-pointer">
+                        <span className="text-[10.5px] font-black text-amber-200 truncate">{ext.name}</span>
+                        <button type="button" onClick={(e) => { e.stopPropagation(); toggleAssetByCategory(ext); }} className="p-1 rounded bg-[#040910] border border-amber-500/30 text-amber-200 hover:text-rose-300 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
                       </div>
-                    ) : (
-                      selectedExtrasList.map(ext => (
-                        <div
-                          key={ext.id}
-                          onMouseEnter={() => handleHoverAsset(buildAssetHoverInfo(ext))}
-                          onClick={() => handleClickAssetPopup(buildAssetHoverInfo(ext))}
-                          className="w-full rounded border border-amber-400/60 bg-[#171105] p-2 flex items-center justify-between gap-2 cursor-pointer"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-[10.5px] font-black text-amber-200 truncate">
-                              {ext.name}
-                            </div>
-                            <div className="text-[8.5px] text-amber-300/75 uppercase">
-                              {ext.category} • x{ext.quantity}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleAssetByCategory(ext);
-                            }}
-                            className="p-1 rounded bg-[#040910] border border-amber-500/30 hover:border-rose-400 text-amber-200 hover:text-rose-300 cursor-pointer shrink-0"
-                            title="Quitar"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))
-                    )}
+                    ))}
                   </div>
                 </div>
               </div>
-
-              {/* FRANJA DE STATS TOTALES DE LA FLOTA SELECCIONADA */}
               <div className="shrink-0 bg-[#040910] border border-cyan-500/25 rounded px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[9.5px] font-black uppercase">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-500/40 text-rose-300">
-                    OFENSIVA
-                  </span>
-                  <span className="text-zinc-300 flex items-center gap-0.5">
-                    <Swords className="w-3 h-3 text-zinc-400" /> {selectedFleetStats.dmg} <span className="text-zinc-500">DMG</span>
-                  </span>
-                  <span className="text-amber-300 flex items-center gap-0.5">
-                    <Zap className="w-3 h-3 text-amber-400" /> {selectedFleetStats.las} <span className="text-zinc-500">LAS</span>
-                  </span>
-                  <span className="text-sky-300">
-                    ◆ {selectedFleetStats.ion} <span className="text-zinc-500">ION</span>
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-1.5 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/40 text-cyan-300">
-                    DEFENSIVO
-                  </span>
-                  <span className="text-emerald-300 flex items-center gap-0.5">
-                    <Heart className="w-3 h-3 text-emerald-400" /> {selectedFleetStats.hp} <span className="text-zinc-500">HP</span>
-                  </span>
-                  <span className="text-purple-300 flex items-center gap-0.5">
-                    <Shield className="w-3 h-3 text-purple-400" /> {selectedFleetStats.shd} <span className="text-zinc-500">SHD</span>
-                  </span>
-                  <span className="text-cyan-200">
-                    {selectedFleetStats.def} <span className="text-zinc-500">DEF</span>
-                  </span>
-                  <span className="text-amber-300 flex items-center gap-0.5">
-                    <Gauge className="w-3 h-3 text-amber-400" /> {selectedFleetStats.spd} <span className="text-zinc-500">SPD</span>
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <span className="px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-500/40 text-amber-300">
-                    LOGÍSTICA
-                  </span>
-                  <span className="text-amber-200 flex items-center gap-0.5">
-                    <Package className="w-3 h-3 text-amber-400" /> {selectedFleetStats.cargo} <span className="text-zinc-500">U</span>
-                  </span>
-                </div>
+                <div className="flex items-center gap-2"><span className="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-500/40 text-rose-300">OFENSIVA</span><span>{selectedFleetStats.dmg} DMG</span><span>{selectedFleetStats.las} LAS</span><span>{selectedFleetStats.ion} ION</span></div>
+                <div className="flex items-center gap-2"><span className="px-1.5 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/40 text-cyan-300">DEFENSIVO</span><span>{selectedFleetStats.hp} HP</span><span>{selectedFleetStats.shd} SHD</span><span>{selectedFleetStats.spd} SPD</span></div>
+                <div className="flex items-center gap-1.5"><span className="px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-500/40 text-amber-300">LOGÍSTICA</span><span className="flex items-center gap-0.5"><Package className="w-3 h-3 text-amber-400" /> {selectedFleetStats.cargo} U</span></div>
               </div>
             </div>
           </div>

@@ -70,6 +70,7 @@ export const Header: React.FC<HeaderProps> = ({
   userProfile,
   activeTab = 'MAIN',
   onSelectTab,
+  onOpenProfile,
   utcTime,
 }) => {
   const { t } = useTranslation();
@@ -168,7 +169,12 @@ export const Header: React.FC<HeaderProps> = ({
         paddingRight: 'max(10px, env(safe-area-inset-right))',
       }}
     >
-      <div className="flex items-center gap-2 shrink-0 select-none">
+      <button
+        type="button"
+        onClick={() => onOpenProfile && onOpenProfile()}
+        className="flex items-center gap-2 shrink-0 select-none cursor-pointer rounded-lg pr-1.5 py-0.5 hover:bg-cyan-500/10 transition-colors text-left"
+        title="Abrir perfil del comandante"
+      >
         <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-black border-2 border-cyan-400 flex items-center justify-center text-cyan-300 font-bold shadow-[0_0_10px_rgba(34,211,238,0.5)] overflow-hidden shrink-0">
           <img
             src={resolveAvatarUrl(userProfile?.avatar_url)}
@@ -191,7 +197,7 @@ export const Header: React.FC<HeaderProps> = ({
             {utcTime && <span className="text-zinc-500 hidden md:inline">| {utcTime}</span>}
           </div>
         </div>
-      </div>
+      </button>
 
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-1 shrink min-w-0 h-full flex-1">
         {tabs.map((tab) => {

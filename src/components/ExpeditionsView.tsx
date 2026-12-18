@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CornerUpLeft,
@@ -34,7 +34,6 @@ import {
   Block2EconomyAndTravelTelemetry,
 } from '../services/miningService';
 import {
-  expeditionsSkillService,
   computeLocalExpeditionModifiers,
   Block3ExpeditionSkillsResult,
 } from '../services/expeditionsSkillService';
@@ -109,25 +108,43 @@ export interface DiscoveredStar {
 
 export interface Expedition {
   id: string;
+  source_table?: 'active_expeditions' | 'domination_expeditions';
   fleet_name: string;
   sector_name: string;
   galaxy_cluster: string;
+  cluster_id?: string;
+  gc_id?: string;
   star_cluster?: string;
   sc_id?: string;
   applied_success_rate?: number;
   progress?: number;
   status: 'LAUNCHED' | 'IN_TRANSIT' | 'RETURNING' | 'SUCCESS' | 'FAILED' | 'CLAIMED';
   estimated_return_time: string;
+  return_time?: string;
+  ends_at?: string;
+  travel_ends_at?: string;
+  domination_ends_at?: string;
+  return_ends_at?: string;
   launch_time: string;
+  started_at?: string;
+  created_at?: string;
+  duration_seconds?: number;
+  duration_minutes?: number;
+  duration_hours?: number;
   is_adrift?: boolean;
   type?: 'EXPLORATION' | 'MINING' | 'DOMINATION';
-  equipped_assets?: Asset[];
+  equipped_assets?: any[];
   calculated_min_metal?: number;
   calculated_max_metal?: number;
   calculated_min_crystal?: number;
   calculated_max_crystal?: number;
   expedition_snapshot?: any;
+  combat_summary?: any;
+  captured_ships?: any[];
+  qmp_consumed?: boolean;
+  action_type?: string;
   fleet_id?: string;
+  ship_id?: string;
   ship_ids?: string[];
   tool_id?: string;
 }
@@ -144,18 +161,12 @@ export interface ExpeditionHistoryRecord {
   crystal_mined?: number;
   dark_matter_mined?: number;
   created_at: string;
-  equipped_assets?: Asset[];
+  equipped_assets?: any[];
   expedition_snapshot?: any;
+  ship_id?: string;
   ship_ids?: string[];
   tool_id?: string;
   fleet_id?: string;
-}
-
-export interface MiningDrop {
-  name: string;
-  amount: number;
-  rarity: string;
-  icon: string;
 }
 
 export interface GCEntryRequirements {
@@ -170,11 +181,20 @@ export interface GCEntryRequirements {
 export interface GCClusterData {
   id: string;
   name: string;
+  code?: string;
   entry_requirements?: GCEntryRequirements;
-  min_metal?: number;
-  max_metal?: number;
-  min_crystal?: number;
-  max_crystal?: number;
+  base_duration_minutes?: number | null;
+  base_duration_seconds?: number | null;
+  base_metal_min?: number | null;
+  base_metal_max?: number | null;
+  base_crystal_min?: number | null;
+  base_crystal_max?: number | null;
+  min_metal?: number | null;
+  max_metal?: number | null;
+  max_metal_per_fleet?: number | null;
+  min_crystal?: number | null;
+  max_crystal?: number | null;
+  max_crystal_per_fleet?: number | null;
   ss_discovery_rate?: number;
 }
 
@@ -228,11 +248,197 @@ const resolveImageUrl = (rawUrl?: string) => {
   return 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=200';
 };
 
-const formatSeconds = (totalSec: number): string => {
-  if (totalSec <= 0) return '00:00';
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+const formatDurationHms = (totalSec: number): string => {
+  const s = Math.max(0, Math.round(totalSec));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+};
+
+const extractGcDurationSeconds = (row: any): number | null => {
+  const mins = Number(
+    row.base_duration_minutes ?? row.travel_minutes ?? row.duration_minutes ?? 0
+  );
+  if (mins > 0) return Math.round(mins * 60);
+  const sec = Number(row.base_duration_seconds ?? row.duration_seconds ?? 0);
+  if (sec > 0) return Math.round(sec);
+  const hrs = Number(row.base_time_hours ?? row.duration_hours ?? 0);
+  if (hrs > 0) return Math.round(hrs * 3600);
+  return null;
+};
+
+const parseTimestampMs = (raw?: string | null): number | null => {
+  if (!raw) return null;
+  const ms = new Date(raw).getTime();
+  return Number.isFinite(ms) ? ms : null;
+};
+
+const parseSnapshot = (exp: Expedition | ExpeditionHistoryRecord): any => {
+  try {
+    if (typeof exp.expedition_snapshot === 'string') {
+      return JSON.parse(exp.expedition_snapshot);
+    }
+    return exp.expedition_snapshot || {};
+  } catch {
+    return {};
+  }
+};
+
+const mapDominationRowToExpedition = (row: any): Expedition => {
+  const rawPhase = String(row.phase || '').toUpperCase();
+  const mappedStatus: Expedition['status'] =
+    row.is_claimed || rawPhase === 'CLAIMED'
+      ? 'CLAIMED'
+      : rawPhase === 'RETURNING'
+      ? 'RETURNING'
+      : rawPhase === 'FINISHED' || rawPhase === 'COMPLETED'
+      ? 'SUCCESS'
+      : 'IN_TRANSIT';
+
+  const shipIds = Array.isArray(row.ship_ids)
+    ? row.ship_ids.map(String)
+    : row.ship_ids
+    ? [String(row.ship_ids)]
+    : [];
+
+  return {
+    id: String(row.id),
+    source_table: 'domination_expeditions',
+    fleet_name: row.target_star_name || row.target_star_id || 'ASALTO DE DOMINACIÓN',
+    sector_name: row.target_star_name || row.target_star_id || 'SECTOR DOMINACIÓN',
+    galaxy_cluster: row.target_star_id || 'DOM',
+    type: 'DOMINATION',
+    action_type: row.action_type,
+    status: mappedStatus,
+    launch_time: row.created_at || new Date().toISOString(),
+    created_at: row.created_at,
+    travel_ends_at: row.travel_ends_at,
+    domination_ends_at: row.domination_ends_at,
+    return_ends_at: row.return_ends_at,
+    estimated_return_time:
+      row.return_ends_at || row.domination_ends_at || row.travel_ends_at || row.created_at,
+    ship_ids: shipIds,
+    equipped_assets: shipIds,
+    calculated_min_metal: Number(row.loot_metal || 0),
+    calculated_max_metal: Number(row.loot_metal || 0),
+    calculated_min_crystal: Number(row.loot_crystal || 0),
+    calculated_max_crystal: Number(row.loot_crystal || 0),
+    combat_summary: row.combat_summary,
+    captured_ships: Array.isArray(row.captured_ships) ? row.captured_ships : [],
+    qmp_consumed: Boolean(row.qmp_consumed),
+    expedition_snapshot: {
+      ship_ids: shipIds,
+      phase: row.phase,
+      action_type: row.action_type,
+      qmp_consumed: Boolean(row.qmp_consumed),
+      captured_ships: row.captured_ships || [],
+      combat_summary: row.combat_summary || null,
+    },
+  };
+};
+
+const resolveFlightTiming = (exp: Expedition, nowMs: number) => {
+  const snap = parseSnapshot(exp);
+  const launchMs =
+    parseTimestampMs(exp.launch_time) ??
+    parseTimestampMs(exp.started_at) ??
+    parseTimestampMs(snap.launch_time) ??
+    parseTimestampMs(exp.created_at);
+
+  const returnMs =
+    parseTimestampMs(exp.return_ends_at) ??
+    parseTimestampMs(exp.estimated_return_time) ??
+    parseTimestampMs(exp.return_time) ??
+    parseTimestampMs(exp.ends_at) ??
+    parseTimestampMs(snap.estimated_return_time);
+
+  const snapEffMinutes = Number(snap.gc_effective_duration_minutes ?? 0);
+  const explicitSec =
+    snapEffMinutes > 0
+      ? Math.round(snapEffMinutes * 60)
+      : typeof exp.duration_seconds === 'number' && exp.duration_seconds > 0
+      ? exp.duration_seconds
+      : typeof snap.duration_seconds === 'number' && snap.duration_seconds > 0
+      ? snap.duration_seconds
+      : typeof exp.duration_minutes === 'number' && exp.duration_minutes > 0
+      ? exp.duration_minutes * 60
+      : typeof exp.duration_hours === 'number' && exp.duration_hours > 0
+      ? exp.duration_hours * 3600
+      : null;
+
+  const hasValidTimestamps = launchMs !== null && returnMs !== null && returnMs > launchMs;
+  const totalSec = hasValidTimestamps
+    ? Math.max(1, Math.round((returnMs - launchMs) / 1000))
+    : explicitSec
+    ? Math.max(1, Math.round(explicitSec))
+    : 0;
+
+  const remainingSec =
+    returnMs !== null
+      ? Math.max(0, Math.round((returnMs - nowMs) / 1000))
+      : launchMs !== null && totalSec > 0
+      ? Math.max(0, totalSec - Math.max(0, Math.round((nowMs - launchMs) / 1000)))
+      : 0;
+
+  const elapsedSec =
+    totalSec > 0 ? Math.max(0, Math.min(totalSec, totalSec - remainingSec)) : 0;
+
+  const pct = totalSec > 0 ? Math.max(0, Math.min(100, (elapsedSec / totalSec) * 100)) : 0;
+
+  let phaseLabel = remainingSec === 0 ? 'Lista para claim' : 'En ruta';
+  if (exp.source_table === 'domination_expeditions') {
+    const travelMs = parseTimestampMs(exp.travel_ends_at);
+    const domMs = parseTimestampMs(exp.domination_ends_at);
+    if (remainingSec === 0) phaseLabel = 'Operación finalizada';
+    else if (travelMs && nowMs < travelMs) phaseLabel = 'Viajando al objetivo';
+    else if (domMs && nowMs < domMs) phaseLabel = 'Dominando / En combate';
+    else phaseLabel = 'Retornando de batalla';
+  } else if (exp.status === 'RETURNING' && remainingSec > 0) {
+    phaseLabel = 'Retornando a base';
+  }
+
+  return {
+    launchMs,
+    returnMs,
+    totalSec,
+    elapsedSec,
+    remainingSec,
+    pct,
+    phaseLabel,
+    hasValidTimestamps,
+    isFinished: returnMs !== null ? remainingSec === 0 : false,
+  };
+};
+
+const computeLiveMinedAmounts = (
+  exp: Expedition,
+  elapsedSec: number,
+  totalSec: number,
+  gcMaxMetal: number | null,
+  gcMaxCrystal: number | null
+) => {
+  const snap = parseSnapshot(exp);
+  const minM = Number(exp.calculated_min_metal ?? snap.base_metal_min ?? 0);
+  const maxM = Number(exp.calculated_max_metal ?? snap.fleet_pool_metal ?? minM);
+  const minC = Number(exp.calculated_min_crystal ?? snap.base_crystal_min ?? 0);
+  const maxC = Number(exp.calculated_max_crystal ?? snap.fleet_pool_crystal ?? minC);
+
+  const capM = gcMaxMetal !== null && gcMaxMetal > 0 ? Math.min(maxM, gcMaxMetal) : maxM;
+  const capC = gcMaxCrystal !== null && gcMaxCrystal > 0 ? Math.min(maxC, gcMaxCrystal) : maxC;
+
+  const ratio = totalSec > 0 ? Math.max(0, Math.min(1, elapsedSec / totalSec)) : 0;
+  const curve = ratio <= 0 ? 0 : Math.min(1, 0.15 + ratio * 0.85);
+
+  const liveMetal = Math.round(minM + (capM - minM) * curve);
+  const liveCrystal = Math.round(minC + (capC - minC) * curve);
+
+  return {
+    liveMetal: Math.max(0, Math.min(capM || liveMetal, liveMetal)),
+    liveCrystal: Math.max(0, Math.min(capC || liveCrystal, liveCrystal)),
+    capMetal: capM,
+    capCrystal: capC,
+  };
 };
 
 const isShipAsset = (type: string) =>
@@ -266,6 +472,16 @@ const inferAssetRoleTag = (asset: Asset): 'EXPLORER' | 'COMBAT' | 'CARGO' => {
   return 'EXPLORER';
 };
 
+const resolveExpeditionType = (exp: Expedition): 'EXPLORATION' | 'MINING' | 'DOMINATION' => {
+  if (exp.source_table === 'domination_expeditions' || isDominationExpeditionRow(exp)) {
+    return 'DOMINATION';
+  }
+  const raw = String(exp.type || (exp as any).mission_type || '').toUpperCase();
+  if (raw.includes('MIN')) return 'MINING';
+  if (raw.includes('DOM')) return 'DOMINATION';
+  return 'EXPLORATION';
+};
+
 export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
   initialView = 'selection',
   onBack,
@@ -273,6 +489,21 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
 }) => {
   const { t } = useTranslation();
   const { playSfx } = useAudioEngine();
+
+  const triggerNotificationRef = useRef(triggerNotification);
+  triggerNotificationRef.current = triggerNotification;
+
+  const fetchInFlightRef = useRef<boolean>(false);
+  const realtimeTimerRef = useRef<number | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (realtimeTimerRef.current) window.clearTimeout(realtimeTimerRef.current);
+    };
+  }, []);
 
   const [viewMode, setViewMode] = useState<'expeditions' | 'mining' | 'domination'>(
     initialView === 'mining'
@@ -290,7 +521,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
   const [selectedPlanet, setSelectedPlanet] = useState<DiscoveredStar | null>(null);
 
   const [completedCountsByGC, setCompletedCountsByGC] = useState<Record<string, number>>({});
-  const [completedHistory, setCompletedHistory] = useState<ExpeditionHistoryRecord[]>([]);
+  const [, setCompletedHistory] = useState<ExpeditionHistoryRecord[]>([]);
 
   const [gcList, setGcList] = useState<GCClusterData[]>([]);
   const [dbGalaxies, setDbGalaxies] = useState<{ id: string; name: string }[]>([]);
@@ -310,23 +541,41 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
   const [sortBy, setSortBy] = useState<'NAME' | 'RARITY' | 'POWER'>('NAME');
 
   const [globalPassiveBonus, setGlobalPassiveBonus] = useState<number>(0);
+  const [externalBonuses, setExternalBonuses] = useState<{
+    timeReductionPct: number;
+    yieldBonusPct: number;
+    sourcesCount: number;
+  }>({ timeReductionPct: 0, yieldBonusPct: 0, sourcesCount: 0 });
 
   const [fleets, setFleets] = useState<Fleet[]>([]);
   const [selectedFleet, setSelectedFleet] = useState<Fleet | null>(null);
   const [activeExpeditions, setActiveExpeditions] = useState<Expedition[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState<boolean>(true);
+
+  const [hudMetal, setHudMetal] = useState<number>(0);
+  const [hudCrystal, setHudCrystal] = useState<number>(0);
 
   const [isStartJourneyOpen, setIsStartJourneyOpen] = useState(false);
-  const [activeFlightCategory] = useState<string>('ALL');
-  const [flightSearchQuery] = useState('');
+  const [activeFlightCategory, setActiveFlightCategory] = useState<
+    'ALL' | 'EXPLORATION' | 'MINING' | 'DOMINATION'
+  >('ALL');
+  const [openFlightIds, setOpenFlightIds] = useState<Record<string, boolean>>({});
+  const [confirmRecallId, setConfirmRecallId] = useState<string | null>(null);
+  const [claimAllRunning, setClaimAllRunning] = useState<boolean>(false);
+
   const [isRewardSummaryOpen, setIsRewardSummaryOpen] = useState(false);
+  const [rewardSummaryData, setRewardSummaryData] = useState<{
+    title: string;
+    count: number;
+    metal: number;
+    crystal: number;
+  } | null>(null);
+
   const [claimingExpeditionId, setClaimingExpeditionId] = useState<string | null>(null);
   const [recallingExpeditionId, setRecallingExpeditionId] = useState<string | null>(null);
-  const [currentRewardDrop, setCurrentRewardDrop] = useState<MiningDrop | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
 
   const [showToolRequiredModal, setShowToolRequiredModal] = useState<boolean>(false);
-  const [expandedExpeditionId, setExpandedExpeditionId] = useState<string | null>(null);
   const [economyTelemetry, setEconomyTelemetry] =
     useState<Block2EconomyAndTravelTelemetry | null>(null);
   const [resolvedBlock3Skills, setResolvedBlock3Skills] =
@@ -344,18 +593,68 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
     'Consumibles',
   ];
 
+  const gcByKey = useMemo(() => {
+    const map = new Map<string, GCClusterData>();
+    gcList.forEach((gc) => {
+      if (gc.id) map.set(String(gc.id).toUpperCase(), gc);
+      if (gc.name) map.set(String(gc.name).toUpperCase(), gc);
+      if (gc.code) map.set(String(gc.code).toUpperCase(), gc);
+    });
+    return map;
+  }, [gcList]);
+
+  const resolveGcForExpedition = useCallback(
+    (exp: Expedition): GCClusterData | null => {
+      const snap = parseSnapshot(exp);
+      const candidates = [
+        exp.cluster_id,
+        exp.gc_id,
+        exp.galaxy_cluster,
+        snap.cluster_id,
+        snap.galaxy_cluster,
+      ]
+        .filter(Boolean)
+        .map((v) => String(v).toUpperCase());
+      for (const key of candidates) {
+        const hit = gcByKey.get(key);
+        if (hit) return hit;
+      }
+      return null;
+    },
+    [gcByKey]
+  );
+
+  const loadHudBalances = useCallback(async () => {
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const uid = session?.user?.id;
+      if (!uid) return;
+      const { data } = await supabase
+        .from('user_profiles')
+        .select('metal, crystal')
+        .eq('id', uid)
+        .maybeSingle();
+      if (data && isMountedRef.current) {
+        setHudMetal(Number(data.metal || 0));
+        setHudCrystal(Number(data.crystal || 0));
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    loadHudBalances();
+    const onRefresh = () => loadHudBalances();
+    window.addEventListener('gd_refresh_profile', onRefresh);
+    return () => window.removeEventListener('gd_refresh_profile', onRefresh);
+  }, [loadHudBalances]);
+
   const { busyAssetIds } = useMemo(() => {
     const allIds = new Set<string>();
-
     activeExpeditions.forEach((exp: any) => {
       if (exp.status === 'CLAIMED') return;
-      let snap: any = {};
-      try {
-        if (typeof exp.expedition_snapshot === 'string')
-          snap = JSON.parse(exp.expedition_snapshot);
-        else if (exp.expedition_snapshot) snap = exp.expedition_snapshot;
-      } catch {}
-
+      const snap = parseSnapshot(exp);
       const rawShipIds: string[] = exp.ship_ids
         ? Array.isArray(exp.ship_ids)
           ? exp.ship_ids
@@ -364,10 +663,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
         ? [exp.ship_id]
         : snap.ship_ids || [];
       const rawToolId: string | null = exp.tool_id || snap.tool_id || null;
-
-      rawShipIds.forEach((id) => {
-        if (id) allIds.add(String(id));
-      });
+      rawShipIds.forEach((id) => id && allIds.add(String(id)));
       if (rawToolId) allIds.add(String(rawToolId));
     });
     return { busyAssetIds: allIds };
@@ -410,14 +706,14 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
       activeGcObject?.ss_discovery_rate !== undefined
         ? Number(activeGcObject.ss_discovery_rate)
         : 0.5;
-    let modifierSum = baseClusterRate + globalPassiveBonus;
+    let modifierSum = baseClusterRate + globalPassiveBonus + externalBonuses.yieldBonusPct;
     selectedAssets.forEach((asset: Asset) => {
       const effectVal =
         asset.effect !== undefined ? Number(asset.effect) : Number(asset.skill_bonus || 0);
       modifierSum += effectVal;
     });
     return Number(modifierSum.toFixed(2));
-  }, [activeGcObject, selectedAssets, globalPassiveBonus]);
+  }, [activeGcObject, selectedAssets, globalPassiveBonus, externalBonuses.yieldBonusPct]);
 
   const fleetTotalStats = useMemo(() => {
     return (selectedAssets || []).reduce(
@@ -435,7 +731,6 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
         const crg = Number(
           raw.cargo ?? raw.cargo_capacity ?? item.cargo ?? item.cargo_capacity ?? stats.cargo ?? 0
         );
-
         return {
           attack: acc.attack + baseAtk * qty,
           health: acc.health + hp * qty,
@@ -445,14 +740,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
           cargo: acc.cargo + crg * qty,
         };
       },
-      {
-        attack: 0,
-        health: 0,
-        shield: 0,
-        defense: 0,
-        speed: 0,
-        cargo: 0,
-      }
+      { attack: 0, health: 0, shield: 0, defense: 0, speed: 0, cargo: 0 }
     );
   }, [selectedAssets]);
 
@@ -489,6 +777,13 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
   }, [selectedAssets, selectedTool, toolSkills, economyTelemetry]);
 
   const effectiveBlock3Skills = resolvedBlock3Skills || localBlock3Preview;
+
+  useEffect(() => {
+    if (isStartJourneyOpen) {
+      setResolvedBlock3Skills(localBlock3Preview);
+    }
+  }, [isStartJourneyOpen, localBlock3Preview, externalBonuses]);
+
   const isSoloMetal =
     !effectiveBlock3Skills.allowed_resources.crystal &&
     effectiveBlock3Skills.allowed_resources.metal;
@@ -497,28 +792,94 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
     effectiveBlock3Skills.allowed_resources.crystal;
 
   const dynamicMiningRanges = useMemo(() => {
-    const minMetal = Number(activeGcObject?.min_metal || 300);
-    const maxMetal = Number(activeGcObject?.max_metal || 1200);
-    const minCrystal = Number(activeGcObject?.min_crystal || 150);
-    const maxCrystal = Number(activeGcObject?.max_crystal || 600);
-    const modifierMult = 1.0 + totalExpeditionProbability / 100.0;
+    const baseMetalMin = Number(activeGcObject?.base_metal_min ?? activeGcObject?.min_metal ?? 0);
+    const baseMetalMax = Number(activeGcObject?.base_metal_max ?? activeGcObject?.max_metal ?? 0);
+    const baseCrystalMin = Number(
+      activeGcObject?.base_crystal_min ?? activeGcObject?.min_crystal ?? 0
+    );
+    const baseCrystalMax = Number(
+      activeGcObject?.base_crystal_max ?? activeGcObject?.max_crystal ?? 0
+    );
+
+    const shipCount = selectedAssets.filter((a) => isShipAsset(a.type)).length;
+    const fleetScale = 1 + Math.max(0, shipCount - 1) * 0.15;
+    const modifierMult = Math.max(0.1, 1 + totalExpeditionProbability / 100);
+
     const canMineMetal = effectiveBlock3Skills.allowed_resources.metal;
     const canMineCrystal = effectiveBlock3Skills.allowed_resources.crystal;
 
+    const fleetMetalPool = !canMineMetal
+      ? 0
+      : Math.max(
+          Math.floor(baseMetalMax * fleetScale * modifierMult),
+          Number(fleetTotalStats.cargo || 0)
+        );
+    const fleetCrystalPool = !canMineCrystal
+      ? 0
+      : Math.max(
+          Math.floor(baseCrystalMax * fleetScale * modifierMult),
+          Math.round(Number(fleetTotalStats.cargo || 0) * 0.5)
+        );
+
+    const gcMaxMetal = Number(activeGcObject?.max_metal ?? 0);
+    const gcMaxCrystal = Number(activeGcObject?.max_crystal ?? 0);
+
+    const cappedMetal = gcMaxMetal > 0 ? Math.min(fleetMetalPool, gcMaxMetal) : fleetMetalPool;
+    const cappedCrystal =
+      gcMaxCrystal > 0 ? Math.min(fleetCrystalPool, gcMaxCrystal) : fleetCrystalPool;
+
     return {
-      minMetal: !canMineMetal ? 0 : Math.max(100, Math.floor(minMetal * modifierMult)),
-      maxMetal: !canMineMetal ? 0 : Math.max(300, Math.floor(maxMetal * modifierMult)),
-      minCrystal: !canMineCrystal ? 0 : Math.max(50, Math.floor(minCrystal * modifierMult)),
-      maxCrystal: !canMineCrystal ? 0 : Math.max(150, Math.floor(maxCrystal * modifierMult)),
+      baseMetalMin,
+      baseMetalMax,
+      baseCrystalMin,
+      baseCrystalMax,
+      fleetMetalPool,
+      fleetCrystalPool,
+      gcMaxMetal,
+      gcMaxCrystal,
+      cappedMetal,
+      cappedCrystal,
     };
-  }, [activeGcObject, totalExpeditionProbability, effectiveBlock3Skills]);
+  }, [
+    activeGcObject,
+    selectedAssets,
+    totalExpeditionProbability,
+    effectiveBlock3Skills,
+    fleetTotalStats.cargo,
+  ]);
+
+  const deploymentTelemetry = useMemo(() => {
+    const baseMinutes = Number(activeGcObject?.base_duration_minutes ?? 0);
+    const baseSec =
+      baseMinutes > 0
+        ? Math.round(baseMinutes * 60)
+        : selectedPlanet?.duration_hours
+        ? Math.round(selectedPlanet.duration_hours * 3600)
+        : null;
+
+    const assetSpeedPct = Number(
+      (effectiveBlock3Skills as any)?.speed_modifier_pct ??
+        (effectiveBlock3Skills as any)?.travel_time_modifier_pct ??
+        0
+    );
+    const combinedModPct = assetSpeedPct + externalBonuses.timeReductionPct;
+    const clampedMult = Math.max(0.25, Math.min(1.5, 1 - combinedModPct / 100));
+    const realSec = baseSec !== null ? Math.max(60, Math.round(baseSec * clampedMult)) : null;
+
+    return {
+      baseSec,
+      realSec,
+      combinedModPct,
+    };
+  }, [
+    activeGcObject?.base_duration_minutes,
+    selectedPlanet?.duration_hours,
+    effectiveBlock3Skills,
+    externalBonuses.timeReductionPct,
+  ]);
 
   const activeSkillsModalData = useMemo(() => {
-    const items: Array<{
-      id: string;
-      skillName: string;
-      sourceName: string;
-    }> = [];
+    const items: Array<{ id: string; skillName: string; sourceName: string }> = [];
     selectedAssets.forEach((asset, idx) => {
       (asset.skills || []).forEach((sk, sIdx) => {
         items.push({
@@ -568,19 +929,68 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
     );
   };
 
-  const resolveExpeditionAssets = (exp: Expedition | ExpeditionHistoryRecord): Asset[] => {
-    if (Array.isArray(exp.equipped_assets) && exp.equipped_assets.length > 0) {
-      return exp.equipped_assets.map((a: any) => ({
-        id: String(a.id || Math.random()),
-        name: a.name || a.title || a.ship_name || 'Activo de Flota',
-        type: a.type || 'Naves',
-        rarity: a.rarity || 'Common',
-        collection: a.collection || 'GD',
-        image_url: resolveImageUrl(a.image_url || a.avatar_url),
-      }));
-    }
-    return [];
-  };
+  const resolveExpeditionAssets = useCallback(
+    (exp: Expedition | ExpeditionHistoryRecord, catalog: Asset[] = []): Asset[] => {
+      const catalogByKey = new Map<string, Asset>();
+      catalog.forEach((item) => {
+        catalogByKey.set(String(item.id), item);
+        if (item.seed_id) catalogByKey.set(String(item.seed_id), item);
+      });
+
+      const snap = parseSnapshot(exp);
+      const expShipId = (exp as Expedition).ship_id ?? snap.ship_id;
+      const rawList: any[] =
+        Array.isArray(exp.equipped_assets) && exp.equipped_assets.length > 0
+          ? exp.equipped_assets
+          : Array.isArray(snap.equipped_assets) && snap.equipped_assets.length > 0
+          ? snap.equipped_assets
+          : [
+              ...(Array.isArray(snap.ship_ids) ? snap.ship_ids : []),
+              expShipId,
+              exp.tool_id || snap.tool_id,
+            ].filter(Boolean);
+
+      const seen = new Set<string>();
+      const out: Asset[] = [];
+
+      rawList.forEach((entry: any, idx: number) => {
+        if (typeof entry === 'string' || typeof entry === 'number') {
+          const key = String(entry);
+          if (!key || seen.has(key)) return;
+          seen.add(key);
+          const found = catalogByKey.get(key);
+          out.push({
+            id: key,
+            name: found?.name || `Activo #${key.slice(0, 6)}`,
+            type: found?.type || 'Naves',
+            rarity: found?.rarity || 'Common',
+            collection: found?.collection || 'GD',
+            image_url: resolveImageUrl(found?.image_url),
+          });
+          return;
+        }
+
+        const key = String(entry?.id ?? entry?.seed_id ?? `asset-${idx}`);
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        const found = catalogByKey.get(key);
+        out.push({
+          id: key,
+          name:
+            entry?.name || entry?.title || entry?.ship_name || found?.name || 'Activo de Flota',
+          type: entry?.type || found?.type || 'Naves',
+          rarity: entry?.rarity || found?.rarity || 'Common',
+          collection: entry?.collection || found?.collection || 'GD',
+          image_url: resolveImageUrl(
+            entry?.image_url || entry?.avatar_url || found?.image_url
+          ),
+        });
+      });
+
+      return out;
+    },
+    []
+  );
 
   const handleStepBack = () => {
     playSfx(660);
@@ -608,6 +1018,23 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
   }, []);
 
   useEffect(() => {
+    if (initialView !== 'flights') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isRewardSummaryOpen) {
+          setIsRewardSummaryOpen(false);
+          setRewardSummaryData(null);
+        } else if (onBack) {
+          playSfx(440);
+          onBack();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [initialView, isRewardSummaryOpen, onBack, playSfx]);
+
+  useEffect(() => {
     if (!selectedGC) {
       setDbGalaxies([]);
       return;
@@ -618,6 +1045,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
       .eq('cluster_id', selectedGC)
       .order('galaxy_number', { ascending: true })
       .then(({ data }) => {
+        if (!isMountedRef.current) return;
         setDbGalaxies(
           (data || []).map((g: any) => ({ id: g.id, name: `GALAXY ${g.galaxy_number}` }))
         );
@@ -639,6 +1067,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
       .eq('galaxy_id', selectedGAL)
       .order('sc_number', { ascending: true })
       .then(({ data }) => {
+        if (!isMountedRef.current) return;
         setDbStarClusters(
           (data || []).map((sc: any) => ({
             id: sc.id,
@@ -660,7 +1089,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
       const {
         data: { user },
       } = await supabase.auth.getUser();
-      if (!user) {
+      if (!user || !isMountedRef.current) {
         setDbStarSystems([]);
         return;
       }
@@ -679,6 +1108,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
         .select('id, name_code')
         .eq('sc_id', selectedSC)
         .in('id', discoveredIds);
+      if (!isMountedRef.current) return;
       setDbStarSystems(
         (data || []).map((sys: any) => ({
           id: sys.id,
@@ -700,6 +1130,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
       .select('*')
       .eq('system_id', selectedSS)
       .then(({ data }) => {
+        if (!isMountedRef.current) return;
         setDbPlanets(
           (data || []).map((loc: any) => ({
             id: loc.id,
@@ -716,179 +1147,322 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
     setSelectedPlanet(null);
   }, [selectedSS]);
 
-  const syncDatabaseData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) return;
-      const userId = user.id;
+  const fetchActiveFlightsOnly = useCallback(async (userId: string): Promise<Expedition[]> => {
+    const [activeRes, domRes] = await Promise.all([
+      supabase
+        .from('active_expeditions')
+        .select('*')
+        .eq('user_id', userId)
+        .neq('status', 'CLAIMED')
+        .limit(50),
+      supabase
+        .from('domination_expeditions')
+        .select('*')
+        .eq('user_id', userId)
+        .or('is_claimed.is.null,is_claimed.eq.false')
+        .limit(50),
+    ]);
 
-      const [{ data: realGCs }, { data: historyRows }, { data: expData }, { data: fleetData }] =
-        await Promise.all([
+    const activeRows: Expedition[] =
+      !activeRes.error && Array.isArray(activeRes.data)
+        ? (activeRes.data as Expedition[]).map((r) => ({
+            ...r,
+            source_table: 'active_expeditions' as const,
+          }))
+        : [];
+
+    const domRows: Expedition[] =
+      !domRes.error && Array.isArray(domRes.data)
+        ? (domRes.data as any[])
+            .filter((r) => !r.is_claimed && String(r.phase || '').toUpperCase() !== 'CLAIMED')
+            .map(mapDominationRowToExpedition)
+        : [];
+
+    return [...activeRows, ...domRows];
+  }, []);
+
+  const fetchExternalBonuses = useCallback(async (userId: string) => {
+    try {
+      const { data, error } = await supabase.rpc('get_expedition_preview_modifiers', {
+        p_user_id: userId,
+      });
+      if (!error && data && typeof data === 'object' && isMountedRef.current) {
+        setExternalBonuses({
+          timeReductionPct: Number(data.time_reduction_pct ?? data.time_modifier_pct ?? 0),
+          yieldBonusPct: Number(data.yield_bonus_pct ?? 0),
+          sourcesCount: Number(data.sources_count ?? 0),
+        });
+      }
+    } catch {
+      // RPC opcional
+    }
+  }, []);
+
+  const loadUserAssetCatalog = useCallback(async (userId: string): Promise<Asset[]> => {
+    const loadCategoryAssets = async (
+      userTable: string,
+      seedTable: string,
+      categoryType: Asset['type'],
+      possibleFkCols: string[],
+      nameCols: string[] = ['ship_name', 'name_ship', 'name', 'title']
+    ): Promise<Asset[]> => {
+      const { data: userRows, error: uErr } = await supabase
+        .from(userTable)
+        .select('*')
+        .eq('user_id', userId)
+        .limit(100);
+      if (uErr || !userRows || userRows.length === 0) return [];
+      const { data: seedRows } = await supabase.from(seedTable).select('*').limit(200);
+      const seedMap = new Map<string, any>();
+      (seedRows || []).forEach((s: any) => {
+        [
+          s.id,
+          s.ship_id,
+          s.id_ship,
+          s.tool_id,
+          s.astrobot_id,
+          s.license_id,
+          s.consumable_id,
+        ].forEach((k) => {
+          if (k !== undefined && k !== null) seedMap.set(String(k), s);
+        });
+      });
+
+      const list: Asset[] = [];
+      userRows.forEach((row: any) => {
+        let targetId: string | null = null;
+        for (const col of possibleFkCols) {
+          if (row[col] !== undefined && row[col] !== null) {
+            targetId = String(row[col]);
+            break;
+          }
+        }
+        if (!targetId) return;
+        const seed = seedMap.get(targetId);
+        let realName = row.custom_name || row.name_ship || row.name;
+        if (seed) {
+          for (const col of nameCols) {
+            if (seed[col]) {
+              realName = seed[col];
+              break;
+            }
+          }
+        }
+        const rawBonus =
+          seed?.mining_bonus ??
+          seed?.expedition_bonus ??
+          seed?.success_bonus ??
+          seed?.effect ??
+          seed?.skill_bonus ??
+          0;
+        list.push({
+          id: String(row.id ?? targetId),
+          seed_id: targetId,
+          name: realName || `${categoryType} #${targetId}`,
+          type: categoryType,
+          rarity: seed?.rarity || 'Common',
+          collection: seed?.company || seed?.collection || 'GD',
+          is_nft: Boolean(seed?.is_nft),
+          image_url: resolveImageUrl(seed?.image_url || seed?.avatar_url || row.image_url),
+          quantity: Number(row.quantity || row.amount || 1),
+          level: Number(row.current_level || row.level || 1),
+          effect: typeof rawBonus === 'number' ? rawBonus : parseFloat(rawBonus) || 0,
+          skills: Array.isArray(seed?.skills) ? seed.skills.map(String) : [],
+          attack: Number(seed?.attack || seed?.power_score || seed?.power || 0),
+          defense: Number(seed?.defense || seed?.shield || seed?.health || 0),
+          cargo_capacity: Number(seed?.cargo_capacity || seed?.cargo || 0),
+          speed: Number(seed?.speed || 0),
+          seed_ships: seed,
+          seed_data: seed,
+          raw_data: { ...seed, ...row },
+          seed,
+        });
+      });
+      return list;
+    };
+
+    const [ships, tools, astrobots, consumables, licenses] = await Promise.all([
+      loadCategoryAssets('user_ships', 'seed_ships', 'Naves', ['id_ship', 'ship_id', 'id']),
+      loadCategoryAssets('user_tools', 'seed_tools', 'Tools', ['tool_id', 'id']),
+      loadCategoryAssets('user_astrobots', 'seed_astrobots', 'Astrobots', ['astrobot_id', 'id']),
+      loadCategoryAssets('user_consumibles', 'seed_consumables', 'Consumibles', [
+        'consumable_id',
+        'id',
+      ]),
+      loadCategoryAssets('user_licenses', 'seed_licenses', 'Licencia', ['license_id', 'id']),
+    ]);
+
+    return Array.from(
+      new Map(
+        [...ships, ...tools, ...astrobots, ...consumables, ...licenses].map((i) => [i.id, i])
+      ).values()
+    );
+  }, []);
+
+  const syncDatabaseData = useCallback(
+    async (mode: 'full' | 'flights' = 'full') => {
+      if (fetchInFlightRef.current) return;
+      fetchInFlightRef.current = true;
+      setLoading(true);
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const user = session?.user;
+        if (!user || !isMountedRef.current) return;
+        const userId = user.id;
+
+        const [flightsData, profileRes, realGCsRes, catalogAssets] = await Promise.all([
+          fetchActiveFlightsOnly(userId),
+          supabase.from('user_profiles').select('metal, crystal').eq('id', userId).maybeSingle(),
           supabase.from('seed_galaxy_clusters').select('*').limit(20),
+          loadUserAssetCatalog(userId),
+        ]);
+
+        if (!isMountedRef.current) return;
+        setActiveExpeditions(flightsData);
+        setInventoryAssets(catalogAssets);
+
+        if (profileRes.data) {
+          setHudMetal(Number(profileRes.data.metal || 0));
+          setHudCrystal(Number(profileRes.data.crystal || 0));
+        }
+
+        const realGCs = realGCsRes.data;
+        if (realGCs && realGCs.length > 0) {
+          const gcObjects: GCClusterData[] = realGCs.map((g: any) => ({
+            id: g.id,
+            name: g.name || g.id,
+            code: g.code || g.cluster_code || undefined,
+            entry_requirements: g.entry_requirements || {},
+            base_duration_minutes: g.base_duration_minutes ?? null,
+            base_duration_seconds: extractGcDurationSeconds(g),
+            base_metal_min: g.base_metal_min ?? null,
+            base_metal_max: g.base_metal_max ?? null,
+            base_crystal_min: g.base_crystal_min ?? null,
+            base_crystal_max: g.base_crystal_max ?? null,
+            min_metal: g.min_metal ?? null,
+            max_metal: g.max_metal ?? g.max_metal_per_trip ?? null,
+            max_metal_per_fleet:
+              g.max_metal_per_fleet ?? g.max_metal_per_trip ?? g.max_metal ?? null,
+            min_crystal: g.min_crystal ?? null,
+            max_crystal: g.max_crystal ?? g.max_crystal_per_trip ?? null,
+            max_crystal_per_fleet:
+              g.max_crystal_per_fleet ?? g.max_crystal_per_trip ?? g.max_crystal ?? null,
+            ss_discovery_rate: g.ss_discovery_rate ?? 0.5,
+          }));
+          setGcList(gcObjects);
+          setSelectedGC((prev) => prev ?? gcObjects[0].id);
+        }
+
+        if (mode === 'flights') return;
+
+        await fetchExternalBonuses(userId);
+
+        const [{ data: historyRows }, { data: fleetData }] = await Promise.all([
           supabase
             .from('expedition_history')
             .select('*')
             .eq('user_id', userId)
             .order('created_at', { ascending: false })
             .limit(20),
-          supabase
-            .from('active_expeditions')
-            .select('*')
-            .eq('user_id', userId)
-            .neq('status', 'CLAIMED')
-            .limit(50),
           supabase.from('fleets').select('*').eq('user_id', userId).limit(30),
         ]);
 
-      if (realGCs && realGCs.length > 0) {
-        const gcObjects: GCClusterData[] = realGCs.map((g: any) => ({
-          id: g.id,
-          name: g.name || g.id,
-          entry_requirements: g.entry_requirements || {},
-          min_metal: g.min_metal ?? 300,
-          max_metal: g.max_metal ?? 1200,
-          min_crystal: g.min_crystal ?? 150,
-          max_crystal: g.max_crystal ?? 600,
-          ss_discovery_rate: g.ss_discovery_rate ?? 0.5,
-        }));
-        setGcList(gcObjects);
-        setSelectedGC((prev) => prev ?? gcObjects[0].id);
+        if (!isMountedRef.current) return;
+
+        const counts: Record<string, number> = {};
+        (historyRows || []).forEach((row: any) => {
+          const gc = row.galaxy_cluster || 'PELA';
+          counts[gc] = (counts[gc] || 0) + 1;
+        });
+        setCompletedCountsByGC(counts);
+        setCompletedHistory((historyRows || []).slice(0, 10) as ExpeditionHistoryRecord[]);
+
+        setGlobalPassiveBonus(0);
+        setFleets(
+          (fleetData || []).map((f: any) => ({
+            id: String(f.id),
+            name: f.name || 'Flota Alpha',
+            total_power_score: Number(f.total_power_score || 0),
+            ships: f.ships || [],
+            tools: f.tools || [],
+            licenses: f.licenses || [],
+          }))
+        );
+      } catch {
+        triggerNotificationRef.current?.('⚠️ FALLO AL SINCRONIZAR INVENTARIO REAL');
+      } finally {
+        fetchInFlightRef.current = false;
+        if (isMountedRef.current) setLoading(false);
       }
+    },
+    [fetchActiveFlightsOnly, fetchExternalBonuses, loadUserAssetCatalog]
+  );
 
-      const counts: Record<string, number> = {};
-      (historyRows || []).forEach((row: any) => {
-        const gc = row.galaxy_cluster || 'PELA';
-        counts[gc] = (counts[gc] || 0) + 1;
-      });
-      setCompletedCountsByGC(counts);
-      setCompletedHistory((historyRows || []).slice(0, 10) as ExpeditionHistoryRecord[]);
-
-      const loadCategoryAssets = async (
-        userTable: string,
-        seedTable: string,
-        categoryType: Asset['type'],
-        possibleFkCols: string[],
-        nameCols: string[] = ['ship_name', 'name_ship', 'name', 'title']
-      ): Promise<Asset[]> => {
-        const { data: userRows } = await supabase
-          .from(userTable)
-          .select('*')
-          .eq('user_id', userId)
-          .limit(100);
-        if (!userRows || userRows.length === 0) return [];
-        const { data: seedRows } = await supabase.from(seedTable).select('*').limit(200);
-        const seedMap = new Map<string, any>();
-        (seedRows || []).forEach((s: any) => {
-          [
-            s.id,
-            s.ship_id,
-            s.id_ship,
-            s.tool_id,
-            s.astrobot_id,
-            s.license_id,
-            s.consumable_id,
-          ].forEach((k) => {
-            if (k !== undefined && k !== null) seedMap.set(String(k), s);
-          });
-        });
-
-        const list: Asset[] = [];
-        userRows.forEach((row: any) => {
-          let targetId: string | null = null;
-          for (const col of possibleFkCols) {
-            if (row[col] !== undefined && row[col] !== null) {
-              targetId = String(row[col]);
-              break;
-            }
-          }
-          if (!targetId) return;
-          const seed = seedMap.get(targetId);
-          let realName = row.custom_name || row.name_ship || row.name;
-          if (seed) {
-            for (const col of nameCols) {
-              if (seed[col]) {
-                realName = seed[col];
-                break;
-              }
-            }
-          }
-          const rawBonus =
-            seed?.mining_bonus ??
-            seed?.expedition_bonus ??
-            seed?.success_bonus ??
-            seed?.effect ??
-            seed?.skill_bonus ??
-            0;
-          list.push({
-            id: String(row.id ?? targetId),
-            seed_id: targetId,
-            name: realName || `${categoryType} #${targetId}`,
-            type: categoryType,
-            rarity: seed?.rarity || 'Common',
-            collection: seed?.company || seed?.collection || 'GD',
-            is_nft: Boolean(seed?.is_nft),
-            image_url: resolveImageUrl(seed?.image_url || seed?.avatar_url || row.image_url),
-            quantity: Number(row.quantity || row.amount || 1),
-            level: Number(row.current_level || row.level || 1),
-            effect: typeof rawBonus === 'number' ? rawBonus : parseFloat(rawBonus) || 0,
-            skills: Array.isArray(seed?.skills) ? seed.skills.map(String) : [],
-            attack: Number(seed?.attack || seed?.power_score || seed?.power || 0),
-            defense: Number(seed?.defense || seed?.shield || seed?.health || 0),
-            cargo_capacity: Number(seed?.cargo_capacity || seed?.cargo || 0),
-            speed: Number(seed?.speed || 0),
-            seed_ships: seed,
-            seed_data: seed,
-            raw_data: { ...seed, ...row },
-            seed,
-          });
-        });
-        return list;
-      };
-
-      const [ships, tools, astrobots, consumables, licenses] = await Promise.all([
-        loadCategoryAssets('user_ships', 'seed_ships', 'Naves', ['id_ship', 'ship_id', 'id']),
-        loadCategoryAssets('user_tools', 'seed_tools', 'Tools', ['tool_id', 'id']),
-        loadCategoryAssets('user_astrobots', 'seed_astrobots', 'Astrobots', ['astrobot_id', 'id']),
-        loadCategoryAssets('user_consumibles', 'seed_consumables', 'Consumibles', [
-          'consumable_id',
-          'id',
-        ]),
-        loadCategoryAssets('user_licenses', 'seed_licenses', 'Licencia', ['license_id', 'id']),
-      ]);
-
-      setInventoryAssets(
-        Array.from(
-          new Map(
-            [...ships, ...tools, ...astrobots, ...consumables, ...licenses].map((i) => [i.id, i])
-          ).values()
-        )
-      );
-
-      setGlobalPassiveBonus(0);
-      setFleets(
-        (fleetData || []).map((f: any) => ({
-          id: String(f.id),
-          name: f.name || 'Flota Alpha',
-          total_power_score: Number(f.total_power_score || 0),
-          ships: f.ships || [],
-          tools: f.tools || [],
-          licenses: f.licenses || [],
-        }))
-      );
-      setActiveExpeditions((expData || []) as Expedition[]);
-    } catch {
-      triggerNotification?.('⚠️ FALLO AL SINCRONIZAR INVENTARIO REAL');
-    } finally {
-      setLoading(false);
-    }
-  }, [triggerNotification]);
+  const scheduleRealtimeSync = useCallback(
+    (mode: 'full' | 'flights') => {
+      if (realtimeTimerRef.current) window.clearTimeout(realtimeTimerRef.current);
+      realtimeTimerRef.current = window.setTimeout(() => {
+        syncDatabaseData(mode);
+      }, 250);
+    },
+    [syncDatabaseData]
+  );
 
   useEffect(() => {
-    syncDatabaseData();
-  }, [syncDatabaseData]);
+    const baseMode = initialView === 'flights' ? 'flights' : 'full';
+    syncDatabaseData(baseMode);
+
+    let channel: any;
+    let active = true;
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      const uid = session?.user?.id;
+      if (!uid || !active) return;
+      channel = supabase
+        .channel(`exp_orchestrator_${uid}_${initialView}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'active_expeditions',
+            filter: `user_id=eq.${uid}`,
+          },
+          () => scheduleRealtimeSync('flights')
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'domination_expeditions',
+            filter: `user_id=eq.${uid}`,
+          },
+          () => scheduleRealtimeSync('flights')
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'seed_galaxy_clusters',
+          },
+          () => scheduleRealtimeSync('full')
+        )
+        .subscribe();
+    });
+
+    const onRefresh = () => scheduleRealtimeSync('flights');
+    window.addEventListener('gd_refresh_profile', onRefresh);
+
+    return () => {
+      active = false;
+      window.removeEventListener('gd_refresh_profile', onRefresh);
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [initialView, syncDatabaseData, scheduleRealtimeSync]);
 
   const checkGCRequirements = (gcObj: GCClusterData): { allowed: boolean; reason?: string } => {
     const reqs = gcObj.entry_requirements || {};
@@ -955,7 +1529,9 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
   const toggleAssetSelection = (asset: Asset) => {
     if (busyAssetIds.has(asset.id)) {
       playSfx(300);
-      triggerNotification?.('⛔ ESTE ACTIVO SE ENCUENTRA EN VUELO Y NO SE PUEDE SELECCIONAR');
+      triggerNotificationRef.current?.(
+        '⛔ ESTE ACTIVO SE ENCUENTRA EN VUELO Y NO SE PUEDE SELECCIONAR'
+      );
       return;
     }
     playSfx(660);
@@ -1007,23 +1583,13 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
       (await miningService.fetchEconomyAndTravelTelemetry().catch(() => null));
     if (tel && !economyTelemetry) setEconomyTelemetry(tel);
 
-    const shipIds = selectedAssets
-      .filter((a) => isShipAsset(a.type))
-      .map((a) => a.id)
-      .filter(Boolean);
-    const res = await expeditionsSkillService.resolveExpeditionSkillsSecure({
-      clusterId: selectedGC ?? 'STAR CLUSTER',
-      shipIds,
-      toolId: selectedTool?.id ?? selectedTool?.seed_id ?? null,
-      deployedAssetIds: selectedAssets.map((a) => a.id).filter(Boolean),
-      toolSkills,
-      toolName: selectedTool?.name || '',
-      deployedAssetTokens: selectedAssets.flatMap((a) => [a.id, a.name || '']).filter(Boolean),
-      consumableTokens: [],
-      licenseTokens: [],
-      economyTelemetry: tel,
-    });
-    setResolvedBlock3Skills(res);
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (session?.user?.id) {
+      await fetchExternalBonuses(session.user.id);
+    }
+    setResolvedBlock3Skills(localBlock3Preview);
   };
 
   const executeLaunchTransaction = async () => {
@@ -1056,7 +1622,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
 
       const { data: rpcData, error } = await supabase.rpc('launch_expedition_master_audit', {
         p_user_id: currentUser.id,
-        p_cluster_id: selectedGC ?? 'STAR CLUSTER',
+        p_cluster_id: selectedGC ?? 'INA',
         p_ship_ids: launchShipIds,
         p_tool_id: selectedTool?.id ?? selectedTool?.seed_id ?? null,
       });
@@ -1071,8 +1637,11 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
       setIsDispatchPanelActive(false);
       setCurrentStep('GC');
       setSelectedPlanet(null);
-      await syncDatabaseData();
-      triggerNotification?.(`🚀 EXPEDICIÓN DESPLEGADA (${totalExpeditionProbability}% NETO)`);
+      await syncDatabaseData('full');
+      window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
+      triggerNotificationRef.current?.(
+        `🚀 EXPEDICIÓN DESPLEGADA (${totalExpeditionProbability}% NETO)`
+      );
     } catch (err: any) {
       setLaunchError(err.message || 'Error de comunicación');
     } finally {
@@ -1091,79 +1660,134 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
       if (error) throw error;
       if (data?.success) {
         playSfx(1200);
-        triggerNotification?.('🚨 RETORNO TRANSMITIDO.');
-        await syncDatabaseData();
+        setConfirmRecallId(null);
+        triggerNotificationRef.current?.('🚨 RETORNO DE EMERGENCIA ORDENADO.');
+        await syncDatabaseData('flights');
+        window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
       }
     } catch (err: any) {
       playSfx(300);
-      triggerNotification?.(`⛔ ERROR: ${err.message}`);
+      triggerNotificationRef.current?.(`⛔ ERROR: ${err.message}`);
     } finally {
       setRecallingExpeditionId(null);
     }
   };
 
-  const handleClaimExpeditionRewards = async (exp: Expedition) => {
-    if (now < new Date(exp.estimated_return_time).getTime() || !isValidUUID(exp.id)) {
-      playSfx(300);
-      return;
+  const claimSingleExpedition = async (
+    exp: Expedition
+  ): Promise<{ metal: number; crystal: number }> => {
+    const timing = resolveFlightTiming(exp, now);
+    if (!timing.isFinished || !isValidUUID(exp.id)) {
+      return { metal: 0, crystal: 0 };
     }
     setClaimingExpeditionId(exp.id);
-    playSfx(880);
     try {
+      if (exp.source_table === 'domination_expeditions') {
+        const { error: updErr } = await supabase
+          .from('domination_expeditions')
+          .update({ is_claimed: true, phase: 'CLAIMED', updated_at: new Date().toISOString() })
+          .eq('id', exp.id);
+        if (updErr) throw updErr;
+        return {
+          metal: Number(exp.calculated_max_metal || 0),
+          crystal: Number(exp.calculated_max_crystal || 0),
+        };
+      }
+
       const { data, error } = await supabase.rpc('claim_expedition_secure', {
         p_expedition_id: exp.id,
       });
       if (error) throw error;
       if (data?.success) {
-        playSfx(1200);
-        const metalMined = Number(data.metal_mined || 0);
-        const crystalMined = Number(data.crystal_mined || 0);
-        setCurrentRewardDrop({
-          name: `METAL: +${metalMined.toLocaleString()} | CRISTAL: +${crystalMined.toLocaleString()}`,
-          amount: 1,
-          rarity: 'EPIC',
-          icon: '💎',
-        });
-        setIsRewardSummaryOpen(true);
-        await syncDatabaseData();
+        return {
+          metal: Number(data.metal_mined || 0),
+          crystal: Number(data.crystal_mined || 0),
+        };
       }
-    } catch (err: any) {
-      playSfx(300);
-      triggerNotification?.(`⛔ ERROR AL RECLAMAR: ${err.message}`);
+      return { metal: 0, crystal: 0 };
     } finally {
       setClaimingExpeditionId(null);
     }
   };
 
-  const getFilteredFlights = () =>
-    activeExpeditions.filter((exp) => {
-      if (exp.status === 'CLAIMED') return false;
-      const expType = isDominationExpeditionRow(exp)
-        ? 'DOMINATION'
-        : exp.type || 'EXPLORATION';
-      if (
-        activeFlightCategory !== 'ALL' &&
-        activeFlightCategory !== 'HISTORIAL' &&
-        expType !== activeFlightCategory
-      )
-        return false;
-      if (flightSearchQuery.trim() !== '') {
-        const q = flightSearchQuery.toLowerCase();
-        return (
-          exp.fleet_name.toLowerCase().includes(q) ||
-          exp.sector_name.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
+  const handleClaimExpeditionRewards = async (exp: Expedition) => {
+    const timing = resolveFlightTiming(exp, now);
+    if (!timing.isFinished || !isValidUUID(exp.id)) {
+      playSfx(300);
+      return;
+    }
+    playSfx(880);
+    try {
+      const gained = await claimSingleExpedition(exp);
+      playSfx(1200);
+      setRewardSummaryData({
+        title: 'Recompensa reclamada',
+        count: 1,
+        metal: gained.metal,
+        crystal: gained.crystal,
+      });
+      setIsRewardSummaryOpen(true);
+      await syncDatabaseData('flights');
+      window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
+    } catch (err: any) {
+      playSfx(300);
+      triggerNotificationRef.current?.(`⛔ ERROR AL RECLAMAR: ${err.message}`);
+    }
+  };
 
-  const hasFinishedFlights = useMemo(
-    () =>
-      getFilteredFlights().some(
-        (exp) => new Date(exp.estimated_return_time).getTime() <= now
-      ),
-    [activeExpeditions, activeFlightCategory, flightSearchQuery, now]
+  const visibleActiveFlights = useMemo(
+    () => activeExpeditions.filter((exp) => exp.status !== 'CLAIMED'),
+    [activeExpeditions]
   );
+
+  const readyFlights = useMemo(
+    () => visibleActiveFlights.filter((exp) => resolveFlightTiming(exp, now).isFinished),
+    [visibleActiveFlights, now]
+  );
+
+  const filteredFlights = useMemo(() => {
+    const list = visibleActiveFlights.filter((exp) => {
+      if (activeFlightCategory === 'ALL') return true;
+      return resolveExpeditionType(exp) === activeFlightCategory;
+    });
+    return [...list].sort((a, b) => {
+      const aDone = resolveFlightTiming(a, now).isFinished ? 1 : 0;
+      const bDone = resolveFlightTiming(b, now).isFinished ? 1 : 0;
+      return bDone - aDone;
+    });
+  }, [visibleActiveFlights, activeFlightCategory, now]);
+
+  const handleClaimAllFlights = async () => {
+    if (!readyFlights.length || claimAllRunning) return;
+    setClaimAllRunning(true);
+    playSfx(880);
+    let totalMetal = 0;
+    let totalCrystal = 0;
+    let claimedCount = 0;
+    try {
+      for (const exp of readyFlights) {
+        const gained = await claimSingleExpedition(exp);
+        totalMetal += gained.metal;
+        totalCrystal += gained.crystal;
+        claimedCount += 1;
+      }
+      playSfx(1200);
+      setRewardSummaryData({
+        title: 'Claim all completado',
+        count: claimedCount,
+        metal: totalMetal,
+        crystal: totalCrystal,
+      });
+      setIsRewardSummaryOpen(true);
+      await syncDatabaseData('flights');
+      window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
+    } catch (err: any) {
+      playSfx(300);
+      triggerNotificationRef.current?.(`⛔ ERROR EN CLAIM ALL: ${err.message}`);
+    } finally {
+      setClaimAllRunning(false);
+    }
+  };
 
   const categoryTotals = useMemo(() => {
     const countType = (matcher: (t: string) => boolean) =>
@@ -1251,102 +1875,511 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
   }
 
   if (initialView === 'flights') {
+    const tabCounts = {
+      ALL: visibleActiveFlights.length,
+      EXPLORATION: visibleActiveFlights.filter((e) => resolveExpeditionType(e) === 'EXPLORATION')
+        .length,
+      MINING: visibleActiveFlights.filter((e) => resolveExpeditionType(e) === 'MINING').length,
+      DOMINATION: visibleActiveFlights.filter((e) => resolveExpeditionType(e) === 'DOMINATION')
+        .length,
+    };
+
     return (
-      <div className="w-full h-full max-h-full flex flex-col overflow-hidden py-1">
-        <GalaxyFrame
-          className="w-full max-w-7xl mx-auto h-full max-h-full flex flex-col min-h-0 font-mono text-left select-none text-white"
-          innerPadding="p-2 sm:p-3 h-full flex flex-col min-h-0"
-        >
-          <div className="flex flex-col gap-2 h-full min-h-0 flex-1 overflow-hidden">
-            <div className="w-full bg-[#05070a] border border-cyan-500/30 p-2.5 sm:p-3.5 rounded-xl flex justify-between items-center shrink-0">
-              <h1 className="text-sm font-black text-white uppercase tracking-widest flex items-center gap-2">
-                <Radio className="w-4 h-4 text-cyan-400 animate-pulse" /> EXPEDITIONS IN FLIGHT
-              </h1>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={async () => {
-                    for (const f of getFilteredFlights().filter(
-                      (e) => new Date(e.estimated_return_time).getTime() <= now
-                    )) {
-                      await handleClaimExpeditionRewards(f);
-                    }
-                  }}
-                  disabled={!hasFinishedFlights}
-                  className="px-4 py-1.5 bg-gradient-to-r from-amber-600 to-amber-500 disabled:opacity-40 text-white text-[9.5px] font-black uppercase rounded-lg cursor-pointer"
-                >
-                  {t('expeditions.claim_all')}
-                </button>
-                <button
-                  onClick={onBack}
-                  className="p-1 text-zinc-400 hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+      <div
+        style={{
+          clipPath:
+            'polygon(26px 0,calc(100% - 26px) 0,100% 26px,100% calc(100% - 26px),calc(100% - 26px) 100%,26px 100%,0 calc(100% - 26px),0 26px)',
+        }}
+        className="relative w-full h-[84dvh] min-h-[420px] max-h-full flex flex-col bg-gradient-to-b from-[#051221]/98 to-[#030812]/98 border-2 border-cyan-400/75 shadow-[0_0_70px_rgba(0,242,255,0.28)] font-mono text-cyan-50 overflow-hidden select-none"
+      >
+        <div className="flex flex-wrap items-center gap-2.5 px-5 py-3.5 border-b border-cyan-900/60 bg-gradient-to-r from-cyan-500/10 to-transparent shrink-0">
+          <Radio className="w-5 h-5 text-cyan-400 shrink-0" />
+          <h2 className="text-base sm:text-xl font-black tracking-[0.1em] uppercase text-white drop-shadow-[0_0_14px_rgba(0,242,255,0.45)]">
+            Expedition in flight
+          </h2>
+          <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 border border-cyan-400/60 text-cyan-300 text-[9px] font-extrabold tracking-[0.16em] uppercase">
+            <i className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
+            TELEMETRÍA EN VIVO
+          </span>
+
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <div className="hidden md:flex items-center gap-1.5 text-[9.5px] font-bold">
+              <span className="px-2.5 py-1.5 border border-cyan-900/70 bg-[#040c16] text-cyan-300/75">
+                METAL <strong className="text-amber-300 ml-1">{hudMetal.toLocaleString()}</strong>
+              </span>
+              <span className="px-2.5 py-1.5 border border-cyan-900/70 bg-[#040c16] text-cyan-300/75">
+                CRISTAL <strong className="text-purple-300 ml-1">{hudCrystal.toLocaleString()}</strong>
+              </span>
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-2 custom-scrollbar">
-              {getFilteredFlights().map((exp) => {
-                const remainingSec = Math.max(
-                  0,
-                  Math.floor((new Date(exp.estimated_return_time).getTime() - now) / 1000)
-                );
-                const isFinished = remainingSec === 0;
-                const isExpanded = expandedExpeditionId === exp.id;
-                const deployedAssets = resolveExpeditionAssets(exp);
+            <button
+              type="button"
+              disabled={!readyFlights.length || claimAllRunning}
+              onClick={handleClaimAllFlights}
+              style={{
+                clipPath:
+                  'polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%)',
+              }}
+              className="px-4 py-2 bg-gradient-to-r from-amber-400 to-orange-500 disabled:bg-none disabled:bg-[#0d2230] disabled:text-cyan-400/45 text-[#140c02] text-[10px] font-black tracking-[0.12em] uppercase flex items-center gap-2 cursor-pointer disabled:cursor-default"
+            >
+              <span>{t('expeditions.claim_all', 'Claim all')}</span>
+              <em className="not-italic px-1.5 py-0.5 bg-[#140c02] text-amber-300 text-[9px]">
+                {readyFlights.length}
+              </em>
+            </button>
 
-                return (
+            {onBack && (
+              <button
+                type="button"
+                aria-label="Cerrar"
+                onClick={() => {
+                  playSfx(440);
+                  onBack();
+                }}
+                className="w-8 h-8 rounded-full border-2 border-cyan-400/80 bg-cyan-500/10 hover:bg-cyan-400 hover:text-[#04080e] text-cyan-300 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5 px-5 py-2.5 border-b border-cyan-900/60 shrink-0">
+          {(
+            [
+              { key: 'ALL', label: 'Todas' },
+              { key: 'EXPLORATION', label: 'Exploración' },
+              { key: 'MINING', label: 'Minería' },
+              { key: 'DOMINATION', label: 'Dominación' },
+            ] as const
+          ).map((tab) => {
+            const active = activeFlightCategory === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => {
+                  playSfx(660);
+                  setActiveFlightCategory(tab.key);
+                }}
+                className={`px-3.5 py-2 border text-[10px] font-bold tracking-[0.14em] uppercase flex items-center gap-2 cursor-pointer ${
+                  active
+                    ? 'border-cyan-400 text-cyan-200 bg-cyan-500/15 shadow-[0_0_14px_rgba(0,242,255,0.25)]'
+                    : 'border-cyan-950 bg-[#061423] text-cyan-300/60 hover:text-white'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <em className="not-italic text-amber-300">{tabCounts[tab.key]}</em>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3.5 custom-scrollbar">
+          {loading && filteredFlights.length === 0 ? (
+            <div className="py-16 text-center text-xs tracking-[0.2em] text-cyan-300 uppercase">
+              SINCRONIZANDO TELEMETRÍA DE VUELOS...
+            </div>
+          ) : filteredFlights.length === 0 ? (
+            <div className="py-16 flex flex-col items-center justify-center gap-3 text-center text-cyan-300/60">
+              <Radio className="w-11 h-11 text-cyan-400/50" />
+              <span className="text-xs tracking-[0.22em] uppercase">
+                NO HAY EXPEDICIONES EN VUELO
+              </span>
+            </div>
+          ) : (
+            filteredFlights.map((exp) => {
+              const expType = resolveExpeditionType(exp);
+              const timing = resolveFlightTiming(exp, now);
+              const {
+                totalSec,
+                elapsedSec,
+                remainingSec,
+                pct,
+                phaseLabel,
+                isFinished,
+                hasValidTimestamps,
+              } = timing;
+              const isOpen = openFlightIds[exp.id] ?? isFinished;
+              const snap = parseSnapshot(exp);
+              const eventsList: any[] = Array.isArray(snap.events) ? snap.events : [];
+              const equippedList = resolveExpeditionAssets(exp, inventoryAssets);
+              const matchedGc = resolveGcForExpedition(exp);
+
+              const gcMaxMetal =
+                snap.gc_max_metal !== undefined && snap.gc_max_metal !== null
+                  ? Number(snap.gc_max_metal)
+                  : matchedGc?.max_metal !== null && matchedGc?.max_metal !== undefined
+                  ? Number(matchedGc.max_metal)
+                  : null;
+              const gcMaxCrystal =
+                snap.gc_max_crystal !== undefined && snap.gc_max_crystal !== null
+                  ? Number(snap.gc_max_crystal)
+                  : matchedGc?.max_crystal !== null && matchedGc?.max_crystal !== undefined
+                  ? Number(matchedGc.max_crystal)
+                  : null;
+
+              const minedNow = computeLiveMinedAmounts(
+                exp,
+                elapsedSec,
+                totalSec,
+                gcMaxMetal,
+                gcMaxCrystal
+              );
+
+              const palette =
+                expType === 'MINING'
+                  ? {
+                      border: 'border-amber-400/65',
+                      bar: 'border-l-amber-400',
+                      badge: 'border-amber-400 text-amber-300 bg-amber-500/15',
+                      status: 'text-amber-300',
+                      btn: 'bg-gradient-to-r from-amber-400 to-orange-400 text-[#140c02]',
+                      label: 'MINERÍA',
+                      midNode: 'YACIMIENTO',
+                    }
+                  : expType === 'DOMINATION'
+                  ? {
+                      border: 'border-rose-400/65',
+                      bar: 'border-l-rose-400',
+                      badge: 'border-rose-400 text-rose-300 bg-rose-500/15',
+                      status: 'text-rose-300',
+                      btn: 'bg-gradient-to-r from-rose-400 to-pink-400 text-[#14050a]',
+                      label: 'DOMINACIÓN',
+                      midNode: 'OBJETIVO',
+                    }
+                  : {
+                      border: 'border-cyan-400/65',
+                      bar: 'border-l-cyan-400',
+                      badge: 'border-cyan-400 text-cyan-200 bg-cyan-500/15',
+                      status: 'text-cyan-300',
+                      btn: 'bg-gradient-to-r from-cyan-400 to-sky-400 text-[#04080e]',
+                      label: 'EXPLORACIÓN',
+                      midNode: 'DESTINO',
+                    };
+
+              const markerLeft =
+                pct >= 100
+                  ? 100
+                  : pct < 40
+                  ? (pct / 40) * 50
+                  : pct < 60
+                  ? 50
+                  : 50 + ((pct - 60) / 40) * 50;
+
+              return (
+                <div
+                  key={exp.id}
+                  className={`border border-l-4 ${palette.border} ${palette.bar} bg-gradient-to-r from-cyan-500/5 to-[#040c16]/95 ${
+                    isFinished ? 'shadow-[0_0_28px_rgba(0,242,255,0.22)]' : ''
+                  }`}
+                >
                   <div
-                    key={exp.id}
-                    className="p-3 rounded-xl bg-[#050910] border border-cyan-500/30 flex flex-col gap-2 text-[10px]"
+                    onClick={() =>
+                      setOpenFlightIds((prev) => ({ ...prev, [exp.id]: !isOpen }))
+                    }
+                    className="flex flex-wrap items-center gap-2.5 px-5 py-3 cursor-pointer"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-black text-white uppercase">
-                        {exp.fleet_name} — {exp.sector_name} ({formatSeconds(remainingSec)})
-                      </span>
-                      <div className="flex items-center gap-2">
-                        {isFinished && (
-                          <button
-                            onClick={() => handleClaimExpeditionRewards(exp)}
-                            disabled={claimingExpeditionId === exp.id}
-                            className="px-3 py-1 bg-emerald-600 text-white font-black text-[9px] uppercase rounded cursor-pointer"
-                          >
-                            CLAIM
-                          </button>
-                        )}
-                        {!isFinished && exp.status !== 'RETURNING' && (
-                          <button
-                            onClick={() => handleRecallExpedition(exp.id)}
-                            disabled={recallingExpeditionId === exp.id}
-                            className="px-3 py-1 bg-red-600 text-white font-black text-[9px] uppercase rounded cursor-pointer"
-                          >
-                            RETURN
-                          </button>
-                        )}
-                        <button
-                          onClick={() => setExpandedExpeditionId(isExpanded ? null : exp.id)}
-                          className="px-2.5 py-1 bg-cyan-950 text-cyan-300 border border-cyan-700 text-[8.5px] font-bold uppercase rounded cursor-pointer flex items-center gap-1"
-                        >
-                          <span>MORE INFO</span>
-                          {isExpanded ? (
-                            <ChevronUp className="w-3 h-3" />
-                          ) : (
-                            <ChevronDown className="w-3 h-3" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                    {isExpanded && (
-                      <div className="pt-2 border-t border-cyan-950 text-[8.5px] text-zinc-300">
-                        Activos registrados: {deployedAssets.length}
-                      </div>
-                    )}
+                    <span
+                      className={`px-2 py-0.5 border text-[9px] font-black tracking-[0.14em] uppercase ${palette.badge}`}
+                    >
+                      {palette.label}
+                    </span>
+                    <h3 className="text-sm sm:text-base font-black uppercase text-white tracking-wide">
+                      {exp.fleet_name}
+                    </h3>
+                    <small className="text-[10px] text-cyan-300/60">
+                      #{String(exp.id).slice(0, 8).toUpperCase()}
+                    </small>
+                    <span className="ml-auto flex items-center gap-2 text-[10px] font-black uppercase">
+                      <i
+                        className={`w-2 h-2 rounded-full ${
+                          expType === 'MINING'
+                            ? 'bg-amber-400'
+                            : expType === 'DOMINATION'
+                            ? 'bg-rose-400'
+                            : 'bg-cyan-400'
+                        }`}
+                      />
+                      <span className={palette.status}>{phaseLabel}</span>
+                      {isOpen ? (
+                        <ChevronUp className="w-4 h-4 text-cyan-300/70" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-cyan-300/70" />
+                      )}
+                    </span>
                   </div>
-                );
-              })}
+
+                  <div className="grid grid-cols-3 gap-2 px-5">
+                    <div className="border border-cyan-950 bg-[#030a12]/80 px-3 py-1.5 flex items-center justify-between">
+                      <small className="text-[8px] text-cyan-300/60 uppercase">Duración total</small>
+                      <strong className="text-xs sm:text-sm text-white">
+                        {totalSec > 0 ? formatDurationHms(totalSec) : 'SIN DATO'}
+                      </strong>
+                    </div>
+                    <div className="border border-cyan-950 bg-[#030a12]/80 px-3 py-1.5 flex items-center justify-between">
+                      <small className="text-[8px] text-cyan-300/60 uppercase">Transcurrido</small>
+                      <strong className={`text-xs sm:text-sm ${palette.status}`}>
+                        {formatDurationHms(elapsedSec)}
+                      </strong>
+                    </div>
+                    <div className="border border-cyan-950 bg-[#030a12]/80 px-3 py-1.5 flex items-center justify-between">
+                      <small className="text-[8px] text-cyan-300/60 uppercase">
+                        Tiempo restante
+                      </small>
+                      <strong className="text-xs sm:text-sm text-white">
+                        {formatDurationHms(remainingSec)}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {!hasValidTimestamps && (
+                    <div className="mx-5 mt-2 px-3 py-1.5 border border-amber-500/40 bg-amber-950/25 text-[8.5px] text-amber-200 uppercase">
+                      Revisar marcas de tiempo en el vuelo (launch_time / estimated_return_time /
+                      return_ends_at).
+                    </div>
+                  )}
+
+                  <div className="relative mx-6 my-6 h-1.5 bg-[#071828] border border-cyan-900/60">
+                    <div
+                      className="h-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                    <div
+                      style={{ left: '0%' }}
+                      className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-[#040c16] border-2 border-cyan-400"
+                    >
+                      <span className="absolute -top-5 left-1/2 -translate-x-1/2 text-[8px] text-cyan-300/70">
+                        BASE
+                      </span>
+                    </div>
+                    <div
+                      style={{ left: '50%' }}
+                      className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-[#040c16] border-2 border-cyan-400"
+                    >
+                      <span className="absolute -top-5 left-1/2 -translate-x-1/2 text-[8px] text-cyan-300/70 whitespace-nowrap">
+                        {palette.midNode}
+                      </span>
+                    </div>
+                    <div
+                      style={{ left: '100%' }}
+                      className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-[#040c16] border-2 border-cyan-400"
+                    >
+                      <span className="absolute -top-5 left-1/2 -translate-x-1/2 text-[8px] text-cyan-300/70">
+                        BASE
+                      </span>
+                    </div>
+                    <div
+                      style={{ left: `${markerLeft}%` }}
+                      className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-cyan-400 text-[#04080e] flex items-center justify-center shadow-[0_0_12px_#00f2ff]"
+                    >
+                      <Rocket className="w-3 h-3" />
+                    </div>
+                  </div>
+
+                  {isFinished && (
+                    <div className="mx-5 mb-2.5 px-3.5 py-2 border border-cyan-400/60 bg-cyan-500/10 text-[10px] font-black text-cyan-200 uppercase">
+                      ¡La flota ha regresado! Reclama tu botín.
+                    </div>
+                  )}
+
+                  {isOpen && (
+                    <div className="px-5 pb-3 space-y-2.5 text-[10px]">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        <div className="border border-cyan-950 bg-[#030a12]/80 p-3 space-y-1">
+                          <div className="text-[8.5px] font-black text-cyan-300 uppercase">
+                            Destino y telemetría
+                          </div>
+                          <div className="text-cyan-100">
+                            Sector: <strong>{exp.sector_name || 'SECTOR'}</strong> · Clúster:{' '}
+                            <strong>{matchedGc?.name || exp.galaxy_cluster || 'GC'}</strong>
+                          </div>
+                          <div className="text-cyan-300/70">
+                            {exp.source_table === 'domination_expeditions' ? (
+                              <>
+                                Acción: <strong>{exp.action_type || 'ATTACK'}</strong> · QMP:{' '}
+                                <strong>{exp.qmp_consumed ? 'QUEMADO' : 'NO'}</strong>
+                              </>
+                            ) : (
+                              <>
+                                Base GC:{' '}
+                                <strong>
+                                  {snap.gc_base_duration_minutes ??
+                                    matchedGc?.base_duration_minutes ??
+                                    '—'}{' '}
+                                  min
+                                </strong>
+                                {snap.gc_effective_duration_minutes ? (
+                                  <span className="ml-2 text-cyan-200">
+                                    · Efectivo:{' '}
+                                    <strong>{snap.gc_effective_duration_minutes} min</strong>
+                                  </span>
+                                ) : null}
+                                {gcMaxMetal !== null || gcMaxCrystal !== null ? (
+                                  <span className="ml-2 text-amber-300/80">
+                                    · Límite GC: {gcMaxMetal ?? '—'}M / {gcMaxCrystal ?? '—'}C
+                                  </span>
+                                ) : null}
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="border border-cyan-950 bg-[#030a12]/80 p-3 grid grid-cols-2 gap-2 items-center">
+                          <div className="border border-cyan-950 bg-[#051220] px-3 py-2 flex items-center justify-between gap-2">
+                            <span className="text-[8px] text-cyan-300/70">METAL</span>
+                            <strong className="text-amber-300">
+                              {minedNow.liveMetal.toLocaleString()}{' '}
+                              <span className="text-[8px] text-cyan-300/60">
+                                / ~{minedNow.capMetal.toLocaleString()}
+                              </span>
+                            </strong>
+                          </div>
+                          <div className="border border-cyan-950 bg-[#051220] px-3 py-2 flex items-center justify-between gap-2">
+                            <span className="text-[8px] text-cyan-300/70">CRISTAL</span>
+                            <strong className="text-purple-300">
+                              {minedNow.liveCrystal.toLocaleString()}{' '}
+                              <span className="text-[8px] text-cyan-300/60">
+                                / ~{minedNow.capCrystal.toLocaleString()}
+                              </span>
+                            </strong>
+                          </div>
+                        </div>
+                      </div>
+
+                      {eventsList.length > 0 && (
+                        <div className="border border-cyan-950 bg-[#030a12]/80 p-3 space-y-1.5">
+                          <div className="text-[8.5px] font-black text-cyan-300 uppercase">
+                            Expedition events ({eventsList.length})
+                          </div>
+                          {eventsList.map((ev: any, i: number) => (
+                            <div
+                              key={i}
+                              className="border border-cyan-950 bg-[#051322] px-2.5 py-1.5 flex justify-between gap-2"
+                            >
+                              <span className="text-white font-bold">
+                                {ev.title || ev.h || 'Evento'}
+                              </span>
+                              <span className="text-cyan-300">
+                                {ev.reward || ev.r || 'REGISTRADO'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {equippedList.length > 0 && (
+                        <div className="border border-cyan-950 bg-[#030a12]/80 p-3 space-y-1.5">
+                          <div className="text-[8.5px] font-black text-cyan-300 uppercase">
+                            Assets equipados ({equippedList.length})
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {equippedList.map((a) => (
+                              <span
+                                key={a.id}
+                                className="px-2 py-1 border border-cyan-800/70 bg-[#061829] text-[8.5px] text-cyan-100 inline-flex items-center gap-1.5"
+                              >
+                                <img
+                                  src={a.image_url}
+                                  alt={a.name}
+                                  className="w-5 h-5 object-contain rounded-sm bg-[#030a12] shrink-0"
+                                />
+                                <span>{a.name}</span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-cyan-950/80">
+                    <span className="text-[9px] text-cyan-300/65 uppercase">
+                      {isFinished ? 'REGRESÓ A BASE · LISTA' : 'FLOTA EN OPERACIÓN'}
+                    </span>
+
+                    {isFinished ? (
+                      <button
+                        type="button"
+                        disabled={claimingExpeditionId === exp.id}
+                        onClick={() => handleClaimExpeditionRewards(exp)}
+                        style={{
+                          clipPath:
+                            'polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%)',
+                        }}
+                        className={`px-6 py-2 text-[11px] font-black uppercase tracking-wider cursor-pointer disabled:opacity-50 ${palette.btn}`}
+                      >
+                        CLAIM
+                      </button>
+                    ) : exp.source_table !== 'domination_expeditions' &&
+                      exp.status !== 'RETURNING' ? (
+                      <button
+                        type="button"
+                        disabled={recallingExpeditionId === exp.id}
+                        onClick={() => {
+                          if (confirmRecallId === exp.id) {
+                            handleRecallExpedition(exp.id);
+                          } else {
+                            playSfx(440);
+                            setConfirmRecallId(exp.id);
+                            setTimeout(() => {
+                              setConfirmRecallId((cur) => (cur === exp.id ? null : cur));
+                            }, 3500);
+                          }
+                        }}
+                        className={`px-4 py-2 border border-rose-500 text-[9.5px] font-black uppercase cursor-pointer ${
+                          confirmRecallId === exp.id
+                            ? 'bg-rose-500 text-white'
+                            : 'bg-rose-950/40 text-rose-300 hover:bg-rose-500 hover:text-white'
+                        }`}
+                      >
+                        {confirmRecallId === exp.id
+                          ? '¿Confirmar retorno?'
+                          : 'Retorno de emergencia'}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {isRewardSummaryOpen && rewardSummaryData && (
+          <div className="fixed inset-0 z-[140] bg-[#020810]/85 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-sm border-2 border-amber-400 bg-[#05111d] p-6 text-center space-y-3.5 shadow-[0_0_50px_rgba(255,185,56,0.35)]">
+              <h3 className="text-base font-black tracking-[0.12em] uppercase text-amber-300">
+                {rewardSummaryData.title}
+              </h3>
+              <div className="flex justify-between px-3.5 py-2.5 border border-cyan-900/70 bg-[#030a12] text-xs">
+                <span className="text-cyan-300/70 uppercase">Flotas recuperadas</span>
+                <strong className="text-white">{rewardSummaryData.count}</strong>
+              </div>
+              <div className="flex justify-between px-3.5 py-2.5 border border-cyan-900/70 bg-[#030a12] text-xs">
+                <span className="text-cyan-300/70 uppercase">Metal</span>
+                <strong className="text-amber-300">
+                  +{rewardSummaryData.metal.toLocaleString()}
+                </strong>
+              </div>
+              <div className="flex justify-between px-3.5 py-2.5 border border-cyan-900/70 bg-[#030a12] text-xs">
+                <span className="text-cyan-300/70 uppercase">Cristal</span>
+                <strong className="text-purple-300">
+                  +{rewardSummaryData.crystal.toLocaleString()}
+                </strong>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsRewardSummaryOpen(false);
+                  setRewardSummaryData(null);
+                }}
+                className="w-full py-2.5 bg-gradient-to-r from-amber-400 to-orange-500 text-[#140c02] text-xs font-black uppercase cursor-pointer"
+              >
+                {t('expeditions.accept', 'Aceptar')}
+              </button>
             </div>
           </div>
-        </GalaxyFrame>
+        )}
       </div>
     );
   }
@@ -1356,8 +2389,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
   const hasAstroSelected = selectedAssets.some((a) =>
     String(a.type || '').toLowerCase().includes('astrobot')
   );
-  const currentStepIndex =
-    selectedAssets.length === 0 ? 1 : !hasToolSelected ? 2 : 3;
+  const currentStepIndex = selectedAssets.length === 0 ? 1 : !hasToolSelected ? 2 : 3;
 
   return (
     <div className="w-full h-full max-h-full flex flex-col overflow-hidden" id="swgoh-expedition-screen">
@@ -1451,7 +2483,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                               onClick={() => {
                                 if (!reqCheck.allowed) {
                                   playSfx(300);
-                                  triggerNotification?.(`🔒 ${reqCheck.reason}`);
+                                  triggerNotificationRef.current?.(`🔒 ${reqCheck.reason}`);
                                   return;
                                 }
                                 playSfx(880);
@@ -1485,7 +2517,9 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                               </div>
                               <div className="flex justify-between text-[7.5px] text-zinc-400">
                                 <span>ID: {String(gc.id).slice(0, 10)}</span>
-                                <span>SEÑAL: {Math.round((gc.ss_discovery_rate ?? 0.5) * 100)}%</span>
+                                <span>
+                                  SEÑAL: {Math.round((gc.ss_discovery_rate ?? 0.5) * 100)}%
+                                </span>
                               </div>
                             </div>
                           );
@@ -1630,10 +2664,6 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                         className="w-full h-full object-cover pointer-events-none opacity-85"
                       />
                     )}
-                    <div className="absolute top-2.5 left-2.5 border-t border-l border-cyan-400/60 w-5 h-5 pointer-events-none" />
-                    <div className="absolute top-2.5 right-2.5 border-t border-r border-cyan-400/60 w-5 h-5 pointer-events-none" />
-                    <div className="absolute bottom-2.5 left-2.5 border-b border-l border-cyan-400/60 w-5 h-5 pointer-events-none" />
-                    <div className="absolute bottom-2.5 right-2.5 border-b border-r border-cyan-400/60 w-5 h-5 pointer-events-none" />
                     <div className="absolute top-2.5 left-2.5 bg-[#040a12]/90 border border-cyan-500/30 px-2.5 py-1.5 text-[7.5px] text-cyan-300/80 uppercase pointer-events-none">
                       <div className="font-bold">{activeGcObject?.name || 'CLUSTER'}</div>
                       <div className="text-zinc-500 text-[6.5px] mt-0.5">
@@ -1729,9 +2759,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
               </div>
             </>
           ) : (
-            /* ── LAYOUT DE ARMADO DE FLOTA ESTILO IMAGEN ── */
             <div className="h-full max-h-full flex flex-col gap-2 overflow-hidden flex-1 min-h-0">
-              {/* CABECERA SUPERIOR CON PASOS 1, 2, 3 */}
               <div className="shrink-0 bg-[#040b13]/95 border border-cyan-500/35 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3 min-w-0">
                   <button
@@ -1774,9 +2802,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                 </div>
               </div>
 
-              {/* CUERPO PRINCIPAL DE 3 COLUMNAS */}
               <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2 overflow-hidden">
-                {/* COLUMNA IZQUIERDA (2 COLS / ~17-22%): CATEGORÍA */}
                 <aside className="lg:col-span-2 h-full min-h-0 bg-[#040b13]/95 border border-cyan-500/30 rounded-lg p-2 flex flex-col justify-between gap-2 overflow-hidden">
                   <div className="space-y-1.5 min-h-0 flex-1 overflow-y-auto custom-scrollbar">
                     <div className="text-[8.5px] font-black tracking-[0.18em] text-cyan-300/85 uppercase px-1 pb-1 border-b border-cyan-950">
@@ -1822,14 +2848,11 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                     <div className="text-[8px] font-black text-cyan-300 uppercase mb-0.5">
                       CÓMO FUNCIONA
                     </div>
-                    Pulsa un activo disponible para añadirlo a la zona de despliegue. Pulsa en la
-                    zona para quitarlo.
+                    Pulsa un activo disponible para añadirlo. Pulsa en la zona para quitarlo.
                   </div>
                 </aside>
 
-                {/* COLUMNA CENTRAL (7 COLS): DISPONIBLES ARRIBA + SELECCIONADOS ABAJO */}
                 <div className="lg:col-span-7 h-full min-h-0 flex flex-col gap-2 overflow-hidden">
-                  {/* DISPONIBLES */}
                   <div className="h-[54%] min-h-[160px] bg-[#040b13]/95 border border-cyan-500/30 rounded-lg p-2.5 flex flex-col gap-2 overflow-hidden">
                     <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 border-b border-cyan-950 pb-1.5">
                       <span className="text-[10px] font-black tracking-[0.16em] text-cyan-200 uppercase">
@@ -1935,7 +2958,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                                 onClick={() => {
                                   if (allInFlight) {
                                     playSfx(300);
-                                    triggerNotification?.(
+                                    triggerNotificationRef.current?.(
                                       '⛔ TODAS LAS UNIDADES DE ESTE ACTIVO ESTÁN EN VUELO'
                                     );
                                     return;
@@ -1985,7 +3008,6 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                     </div>
                   </div>
 
-                  {/* ACTIVOS SELECCIONADOS PARA DESPLIEGUE (6 RANURAS POR GRUPO) */}
                   <div className="h-[46%] min-h-[145px] bg-[#040b13]/95 border border-cyan-500/30 rounded-lg p-2.5 flex flex-col gap-1.5 overflow-hidden">
                     <div className="flex items-center justify-between text-[9px] font-black tracking-wider uppercase shrink-0">
                       <span className="text-cyan-200">
@@ -2085,37 +3107,85 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                   </div>
                 </div>
 
-                {/* COLUMNA DERECHA (3 COLS): RESUMEN DE DESPLIEGUE */}
-                <aside className="lg:col-span-3 h-full min-h-0 bg-[#040b13]/95 border border-cyan-500/35 rounded-lg p-2.5 flex flex-col justify-between gap-2 overflow-y-auto custom-scrollbar">
-                  <div className="space-y-2">
+                <aside className="lg:col-span-3 h-full min-h-0 bg-[#040b13]/95 border border-cyan-500/35 rounded-lg p-2.5 flex flex-col justify-between gap-2 overflow-hidden">
+                  <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pr-0.5 space-y-2">
                     <div className="text-[9.5px] font-black tracking-[0.16em] text-cyan-200 uppercase border-b border-cyan-950 pb-1">
                       RESUMEN DE DESPLIEGUE
                     </div>
 
-                    <div className="bg-[#03080e] border border-cyan-900/60 rounded p-2 space-y-1 text-[8px]">
+                    <div className="bg-[#03080e] border border-cyan-900/60 rounded p-2 space-y-1.5 text-[8px]">
                       <div className="text-[7px] font-black text-cyan-300/80 uppercase">
-                        RANGO ESTIMADO DE EXTRACCIÓN
+                        EXTRACCIÓN (CÚMULO VS. LÍMITE GC)
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-zinc-400">METAL</span>
-                        {isSoloCrystal ? (
-                          <span className="text-red-400 font-black">DESACTIVADO</span>
-                        ) : (
-                          <span className="text-cyan-300 font-bold">
-                            {dynamicMiningRanges.minMetal.toLocaleString()} ~{' '}
-                            {dynamicMiningRanges.maxMetal.toLocaleString()}
+
+                      <div className="space-y-0.5">
+                        <div className="flex justify-between">
+                          <span className="text-zinc-400">METAL · CÚMULO FLOTA</span>
+                          <span className="text-cyan-200 font-bold">
+                            {isSoloCrystal
+                              ? 'DESACTIVADO'
+                              : dynamicMiningRanges.fleetMetalPool.toLocaleString()}
                           </span>
-                        )}
+                        </div>
+                        <div className="flex justify-between text-[7px]">
+                          <span className="text-zinc-500">MÁX GC / VIAJE</span>
+                          <span className="text-amber-300 font-bold">
+                            {isSoloCrystal
+                              ? '—'
+                              : `${dynamicMiningRanges.cappedMetal.toLocaleString()} / ${
+                                  dynamicMiningRanges.gcMaxMetal > 0
+                                    ? dynamicMiningRanges.gcMaxMetal.toLocaleString()
+                                    : 'SIN TOPE'
+                                }`}
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-zinc-400">CRISTAL</span>
-                        {isSoloMetal ? (
-                          <span className="text-red-400 font-black">DESACTIVADO</span>
-                        ) : (
+
+                      <div className="space-y-0.5 pt-1 border-t border-cyan-950/70">
+                        <div className="flex justify-between">
+                          <span className="text-zinc-400">CRISTAL · CÚMULO FLOTA</span>
+                          <span className="text-purple-200 font-bold">
+                            {isSoloMetal
+                              ? 'DESACTIVADO'
+                              : dynamicMiningRanges.fleetCrystalPool.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-[7px]">
+                          <span className="text-zinc-500">MÁX GC / VIAJE</span>
                           <span className="text-purple-300 font-bold">
-                            {dynamicMiningRanges.minCrystal.toLocaleString()} ~{' '}
-                            {dynamicMiningRanges.maxCrystal.toLocaleString()}
+                            {isSoloMetal
+                              ? '—'
+                              : `${dynamicMiningRanges.cappedCrystal.toLocaleString()} / ${
+                                  dynamicMiningRanges.gcMaxCrystal > 0
+                                    ? dynamicMiningRanges.gcMaxCrystal.toLocaleString()
+                                    : 'SIN TOPE'
+                                }`}
                           </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 text-[7.5px]">
+                      <div className="bg-[#03080e] border border-cyan-950 rounded p-1.5">
+                        <div className="text-zinc-500 uppercase">BASE GC</div>
+                        <div className="text-white font-bold mt-0.5">
+                          {deploymentTelemetry.baseSec !== null
+                            ? formatDurationHms(deploymentTelemetry.baseSec)
+                            : 'SIN DATO'}
+                        </div>
+                      </div>
+                      <div className="bg-[#03080e] border border-cyan-950 rounded p-1.5">
+                        <div className="text-zinc-500 uppercase">TIEMPO REAL</div>
+                        <div className="text-cyan-300 font-bold mt-0.5">
+                          {deploymentTelemetry.realSec !== null
+                            ? formatDurationHms(deploymentTelemetry.realSec)
+                            : 'SIN DATO'}
+                        </div>
+                        {deploymentTelemetry.combinedModPct !== 0 && (
+                          <div className="text-[6.5px] text-amber-300">
+                            {deploymentTelemetry.combinedModPct > 0 ? '-' : '+'}
+                            {Math.abs(deploymentTelemetry.combinedModPct)}% BONOS
+                          </div>
                         )}
                       </div>
                     </div>
@@ -2149,23 +3219,6 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-1.5 text-[7.5px]">
-                      <div className="bg-[#03080e] border border-cyan-950 rounded p-1.5">
-                        <div className="text-zinc-500 uppercase">DURACIÓN</div>
-                        <div className="text-white font-bold mt-0.5">
-                          {selectedPlanet?.duration_hours
-                            ? `${selectedPlanet.duration_hours}H`
-                            : 'ESTÁNDAR'}
-                        </div>
-                      </div>
-                      <div className="bg-[#03080e] border border-cyan-950 rounded p-1.5">
-                        <div className="text-zinc-500 uppercase">PROBABILIDAD</div>
-                        <div className="text-amber-300 font-bold mt-0.5">
-                          {totalExpeditionProbability}%
-                        </div>
-                      </div>
-                    </div>
-
                     <div className="bg-[#03080e] border border-cyan-950 rounded p-2 space-y-1 text-[7.5px]">
                       <div className="text-[7px] font-black text-zinc-400 uppercase">
                         REQUISITOS
@@ -2182,7 +3235,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="space-y-1.5 pt-1 border-t border-cyan-950">
+                  <div className="shrink-0 space-y-1.5 pt-1.5 border-t border-cyan-950">
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
@@ -2235,9 +3288,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                 <h3 className="text-sm font-black text-white uppercase tracking-widest">
                   {t('expeditions.tool_required_title')}
                 </h3>
-                <p className="text-[9.5px] text-zinc-300">
-                  {t('expeditions.tool_requirement')}
-                </p>
+                <p className="text-[9.5px] text-zinc-300">{t('expeditions.tool_requirement')}</p>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     onClick={() => {
@@ -2302,9 +3353,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                 <h3 className="text-lg font-black text-white uppercase">
                   {t('expeditions.launch_title')}
                 </h3>
-                <p className="text-xs text-amber-400 font-bold">
-                  {totalExpeditionProbability}%
-                </p>
+                <p className="text-xs text-amber-400 font-bold">{totalExpeditionProbability}%</p>
                 {launchError && (
                   <div className="p-2.5 bg-red-950/80 border border-red-500 text-red-300 text-[9px] uppercase rounded-lg">
                     {launchError}
@@ -2326,26 +3375,6 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                     {t('expeditions.cancel')}
                   </button>
                 </div>
-              </div>
-            </div>
-          )}
-
-          {isRewardSummaryOpen && currentRewardDrop && (
-            <div className="fixed inset-0 bg-black/90 z-[60] flex items-center justify-center p-4 font-mono">
-              <div className="w-full max-w-sm bg-[#080b0e] border border-cyan-500/40 rounded-xl p-5 text-center space-y-4">
-                <div className="text-3xl">{currentRewardDrop.icon}</div>
-                <div className="text-[10px] font-bold text-white uppercase">
-                  {currentRewardDrop.name}
-                </div>
-                <button
-                  onClick={() => {
-                    setIsRewardSummaryOpen(false);
-                    setCurrentRewardDrop(null);
-                  }}
-                  className="w-full py-2 bg-cyan-950 text-cyan-300 text-[10px] font-black uppercase rounded-lg cursor-pointer"
-                >
-                  {t('expeditions.accept')}
-                </button>
               </div>
             </div>
           )}
