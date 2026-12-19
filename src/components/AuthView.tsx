@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Mail,
@@ -24,11 +24,12 @@ import { PasswordChecklist } from './PasswordChecklist';
 import { validatePassword, getPasswordValidationError } from '../utils/passwordValidator';
 import { ScreenState } from '../hooks/useSasoriAuth';
 
-// Traductor de errores de autenticación de Supabase a español claro
 const translateSupabaseAuthError = (err: any): string => {
   if (!err) return 'Error desconocido al procesar la solicitud.';
-  const msg = typeof err === 'string' ? err : err.message || '';
-  const lower = msg.toLowerCase();
+  const msg = typeof err === 'string' ? err : err.message || err.error_description || '';
+  const code = typeof err === 'object' ? String(err.code || err.error_code || '').toLowerCase() : '';
+  const lower = `${msg} ${code}`.toLowerCase();
+
   if (
     lower.includes('auth session missing') ||
     lower.includes('session missing') ||
@@ -45,10 +46,19 @@ const translateSupabaseAuthError = (err: any): string => {
   if (lower.includes('user not found')) {
     return 'Usuario no encontrado en el sistema.';
   }
+  if (lower.includes('user_already_exists') || lower.includes('already registered')) {
+    return 'Este correo electrónico ya está registrado.';
+  }
+  if (lower.includes('email_address_invalid') || lower.includes('invalid email')) {
+    return 'El formato del correo electrónico no es válido.';
+  }
+  if (lower.includes('signup_disabled')) {
+    return 'El registro de nuevos usuarios está deshabilitado en el servidor.';
+  }
   if (lower.includes('rate limit') || lower.includes('too many requests')) {
     return 'Has superado el límite de intentos. Por favor espera unos minutos.';
   }
-  return msg || 'Error al actualizar la contraseña.';
+  return msg || 'Error al procesar la solicitud de autenticación.';
 };
 
 interface AuthViewProps {
@@ -75,7 +85,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
 
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
 
-  // Campos del formulario
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -86,22 +95,18 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
   const [otpCode, setOtpCode] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
 
-  // Campos para reset de contraseña
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false);
 
-  // Estado del Pop-Up de Verificación de Correo
   const [isRegisteredSuccess, setIsRegisteredSuccess] = useState(false);
   const [countdown, setCountdown] = useState(10);
 
-  // Captcha anti-bots
   const [captchaNum1, setCaptchaNum1] = useState(0);
   const [captchaNum2, setCaptchaNum2] = useState(0);
   const [userCaptchaInput, setUserCaptchaInput] = useState('');
 
-  // Sesión de recuperación capturada localmente (hash implícito o PKCE)
   const [recoverySession, setRecoverySession] = useState<any>(null);
   const [isSessionLoading, setIsSessionLoading] = useState<boolean>(false);
   const [expiredLinkError, setExpiredLinkError] = useState<string | null>(null);
@@ -122,7 +127,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
     generateCaptcha();
   }, [activeTab]);
 
-  // ─── DETECCIÓN DE ERRORES Y FLUJO DE RECUPERACIÓN ───
   const hasUrlError =
     typeof window !== 'undefined' &&
     (window.location.hash.includes('error=access_denied') ||
@@ -148,8 +152,20 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
       ? 'reset_password'
       : screen;
 
-  // ─── INYECCIÓN PKCE & AUTH LISTENER DE RECUPERACIÓN SUPABASE ───
+  const handleReturnToLogin = useCallback(() => {
+    setIsRegisteredSuccess(false);
+    setActiveTab('login');
+    setScreen('login');
+    setPassword('');
+    setConfirmPassword('');
+    setUserCaptchaInput('');
+    setLocalError(null);
+  }, [setScreen]);
+
+  // Listener consolidado de Auth (PKCE + PASSWORD_RECOVERY + SIGNED_IN en recuperación)
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
     if (code) {
@@ -163,11 +179,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
       });
     }
 
-    const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        if (session) {
-          setRecoverySession(session);
-        }
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+      const isRecovery = event === 'PASSWORD_RECOVERY' || (event === 'SIGNED_IN' && isRecoveryFlow);
+      if (isRecovery) {
+        if (session) setRecoverySession(session);
         setScreen('reset_password');
         setIsSessionLoading(false);
       }
@@ -176,9 +191,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
     return () => {
       authListener.subscription.unsubscribe();
     };
-  }, [setScreen]);
+  }, [isRecoveryFlow, setScreen]);
 
-  // 🔴 Efecto 1: Detección Temprana de Errores de Supabase en la URL
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -206,7 +220,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
     }
   }, [isRecoveryFlow, screen, setScreen]);
 
-  // 🔵 Efecto 2: Captura y activación de sesión de recuperación (hash, PKCE, sesión existente)
   useEffect(() => {
     const establishRecoverySession = async () => {
       if (typeof window === 'undefined') return;
@@ -250,7 +263,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
               setRecoverySession(data.session);
               setScreen('reset_password');
               return;
-            } else if (error) {
+            }
+            if (error) {
               console.error('Error al establecer sesión desde hash:', error);
               setExpiredLinkError(
                 'El token de recuperación es inválido o ha expirado. Solicita un nuevo enlace.'
@@ -275,17 +289,16 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
               window.location.pathname + '?recovery=true'
             );
             return;
-          } else {
-            console.error('Error al intercambiar código PKCE:', error);
-            setExpiredLinkError(
-              'El enlace de recuperación ha expirado, ya fue utilizado o se solicitó desde otra aplicación. ' +
-                'Por favor solicita un nuevo enlace de recuperación.'
-            );
-            setActiveTab('login');
-            setScreen('login');
-            window.history.replaceState({}, document.title, window.location.pathname);
-            return;
           }
+          console.error('Error al intercambiar código PKCE:', error);
+          setExpiredLinkError(
+            'El enlace de recuperación ha expirado, ya fue utilizado o se solicitó desde otra aplicación. ' +
+              'Por favor solicita un nuevo enlace de recuperación.'
+          );
+          setActiveTab('login');
+          setScreen('login');
+          window.history.replaceState({}, document.title, window.location.pathname);
+          return;
         }
 
         const {
@@ -307,31 +320,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
     establishRecoverySession();
   }, [setScreen]);
 
-  // Efecto 3: Intercambio Seguro de Tokens vía onAuthStateChange
-  useEffect(() => {
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      const isRecovery = event === 'PASSWORD_RECOVERY' || (event === 'SIGNED_IN' && isRecoveryFlow);
-      if (isRecovery && session) {
-        setRecoverySession(session);
-        setScreen('reset_password');
-      }
-    });
-    return () => subscription.unsubscribe();
-  }, [isRecoveryFlow, setScreen]);
-
-  const handleReturnToLogin = () => {
-    setIsRegisteredSuccess(false);
-    setActiveTab('login');
-    setScreen('login');
-    setPassword('');
-    setConfirmPassword('');
-    setUserCaptchaInput('');
-    setLocalError(null);
-  };
-
-  // Temporizador regresivo de 10 segundos tras registro exitoso
   useEffect(() => {
     if (!isRegisteredSuccess) return;
     if (countdown <= 0) {
@@ -342,9 +330,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
       setCountdown((prev) => prev - 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [isRegisteredSuccess, countdown]);
+  }, [isRegisteredSuccess, countdown, handleReturnToLogin]);
 
-  // Expiración de "Recuérdame" (7 días) - PROTEGIDO: NUNCA CERRAR SESIÓN EN RECUPERACIÓN
   useEffect(() => {
     if (isRecoveryFlow || hasUrlError || expiredLinkError) return;
     if (typeof window !== 'undefined') {
@@ -368,7 +355,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
         if (Date.now() > Number(expireTime)) {
           localStorage.removeItem('gd_remember_me');
           localStorage.removeItem('gd_remember_expire');
-          await supabase.auth.signOut();
+          await supabase.auth.signOut({ scope: 'local' });
           setLocalError('Tu sesión de 7 días ha expirado. Inicia sesión de nuevo.');
         }
       }
@@ -490,17 +477,25 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
       }
 
       try {
-        await submitRegister(cleanEmail, cleanPassword, {
+        const result: any = await submitRegister(cleanEmail, cleanPassword, {
           birth_date: birthDate,
           name: cleanEmail.split('@')[0],
         } as any);
 
-        if (!errorMessage) {
-          setIsRegisteredSuccess(true);
-          setCountdown(10);
+        if (result?.error) {
+          setLocalError(translateSupabaseAuthError(result.error));
+          return;
         }
+
+        if (errorMessage) {
+          setLocalError(translateSupabaseAuthError(errorMessage));
+          return;
+        }
+
+        setIsRegisteredSuccess(true);
+        setCountdown(10);
       } catch (err: any) {
-        setLocalError(err.message || 'Error al completar el registro.');
+        setLocalError(translateSupabaseAuthError(err));
       }
     }
   };
@@ -517,7 +512,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
 
   return (
     <div className="relative w-screen h-dvh overflow-hidden bg-[#04080e] flex flex-col justify-start sm:justify-center items-center font-sans select-none text-white">
-      {/* ─── FONDO ESPACIAL ─── */}
       <div
         className="absolute inset-0 bg-cover bg-center opacity-45 pointer-events-none z-0 transition-opacity duration-500"
         style={{
@@ -528,7 +522,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_25%,rgba(0,242,255,0.12),rgba(4,8,14,0.88)_75%)] pointer-events-none z-0" />
 
       <div className="relative z-10 w-full max-w-md max-h-[calc(100dvh-0.5rem)] overflow-y-auto flex flex-col justify-center my-auto px-2 sm:px-4 py-2 sm:py-0">
-        {/* ─── LOGO Y TÍTULO ─── */}
         <div className="flex flex-col items-center mb-1.5 sm:mb-3">
           <img
             src="https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Assets%20para%20la%20Pagina%20Web/Logo/1.png"
@@ -586,7 +579,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
         >
           <div className="overflow-y-auto pr-0.5">
             <AnimatePresence mode="wait">
-              {/* ─── FASE 0: POP-UP DE VERIFICACIÓN DE CORREO ─── */}
               {isRegisteredSuccess ? (
                 <motion.div
                   key="register-success-popup"
@@ -626,7 +618,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
                   </button>
                 </motion.div>
               ) : isSessionLoading ? (
-                /* ─── FASE CARGA DE SESIÓN DE RECUPERACIÓN ─── */
                 <motion.div
                   key="recovery-loading"
                   initial={{ opacity: 0 }}
@@ -642,7 +633,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
               ) : activeViewScreen === 'menu' ||
                 activeViewScreen === 'login' ||
                 activeViewScreen === 'register' ? (
-                /* ─── FASE 1: FORMULARIO DE ACCESO Y REGISTRO ─── */
                 <motion.div
                   key="auth-form"
                   initial={{ opacity: 0, x: -12 }}
@@ -659,7 +649,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
                     </div>
                   )}
 
-                  {/* Selector de Pestañas */}
                   <div className="flex w-full mb-3 sm:mb-4 relative">
                     <div className="flex-1 text-center">
                       <button
@@ -898,7 +887,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
                   </form>
                 </motion.div>
               ) : activeViewScreen === 'two_factor' ? (
-                /* ─── FASE 2: VERIFICACIÓN MULTI-FACTOR (MFA) ─── */
                 <motion.div
                   key="mfa-form"
                   initial={{ opacity: 0, x: 12 }}
@@ -961,7 +949,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
                   </form>
                 </motion.div>
               ) : activeViewScreen === 'forgot_password' ? (
-                /* ─── FASE RECUPERACIÓN DE CONTRASEÑA ─── */
                 <motion.div
                   key="forgot-password-form"
                   initial={{ opacity: 0, x: 12 }}
@@ -1045,7 +1032,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialScreen }) => {
                   </form>
                 </motion.div>
               ) : activeViewScreen === 'reset_password' ? (
-                /* ─── FASE 4: ESTABLECER NUEVA CONTRASEÑA ─── */
                 <motion.div
                   key="reset-password-screen"
                   initial={{ opacity: 0, x: 12 }}

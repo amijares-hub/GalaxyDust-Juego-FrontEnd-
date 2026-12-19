@@ -17,7 +17,7 @@ export interface TutorialReward {
 }
 
 export interface TutorialState {
-  currentStep: number; // 0 a 7
+  currentStep: number;
   isCompleted: boolean;
   isActive: boolean;
   isReplay: boolean;
@@ -27,10 +27,8 @@ export interface TutorialState {
   recursosChecked: boolean;
   lastRewardToast: string | null;
   showGraduationModal: boolean;
-  /** Conteos en tiempo real de la selección de flota en ExpeditionsView (Fase 2) */
   expedFleetShipCount: number;
   expedFleetToolCount: number;
-  /** Ciclo de vida de la estrella temporal de minería */
   tutorialStarCode: string | null;
   isProvisioningStar: boolean;
   isMiningCompleted: boolean;
@@ -60,6 +58,15 @@ export interface TutorialState {
   resumeTutorial: () => void;
   setLastRewardToast: (toast: string | null) => void;
 }
+
+const getScopedKey = async (baseKey: string): Promise<string> => {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    return session?.user?.id ? `${baseKey}_${session.user.id}` : baseKey;
+  } catch {
+    return baseKey;
+  }
+};
 
 export const useTutorialStore = create<TutorialState>((set, get) => ({
   currentStep: 0,
@@ -99,13 +106,7 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
 
   claimTutorialExpeditionRewardOnce: async () => {
     const { isReplay, tutorialExpeditionRewardClaimed } = get();
-    let userIdKey = TUTORIAL_EXP_REWARD_CLAIMED_KEY;
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user?.id) {
-        userIdKey = `${TUTORIAL_EXP_REWARD_CLAIMED_KEY}_${session.user.id}`;
-      }
-    } catch {}
+    const userIdKey = await getScopedKey(TUTORIAL_EXP_REWARD_CLAIMED_KEY);
 
     let alreadyClaimedLocal = tutorialExpeditionRewardClaimed;
     if (!alreadyClaimedLocal) {
@@ -122,7 +123,6 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
     }
 
     try {
-      // Fuente de verdad autoritativa en servidor (1 sola vez por cuenta incluso entre dispositivos/sesiones)
       const { data, error } = await supabase.rpc('claim_tutorial_expedition_reward_secure');
 
       if (error) {
@@ -184,10 +184,8 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
 
   provisionTutorialStar: async () => {
     const { tutorialStarCode, isProvisioningStar, isActive } = get();
-    // 🛡️ Regla 2: Guard anti-duplicados para ahorrar llamadas a Supabase
     if (tutorialStarCode) return tutorialStarCode;
-    if (isProvisioningStar) return null;
-    if (!isActive) return null;
+    if (isProvisioningStar || !isActive) return null;
 
     set({ isProvisioningStar: true });
     try {
@@ -201,11 +199,9 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
       } else if (typeof data === 'object' && data !== null) {
         code = (data as any).sector_code || (data as any).star_code || (data as any).code || null;
       }
-      if (!code) {
-        code = 'TUT-STAR-ALPHA';
-      }
-      set({ tutorialStarCode: code, isProvisioningStar: false });
-      return code;
+      const resolvedCode = code || 'TUT-STAR-ALPHA';
+      set({ tutorialStarCode: resolvedCode, isProvisioningStar: false });
+      return resolvedCode;
     } catch (err) {
       console.warn('[GD_TUTORIAL] Error en provisionTutorialStar:', err);
       set({ tutorialStarCode: 'TUT-STAR-ALPHA', isProvisioningStar: false });
@@ -215,7 +211,6 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
 
   cleanupTutorialStar: async () => {
     const { tutorialStarCode, isActive } = get();
-    // 🛡️ Regla 2: Limpia el estado local y llama al RPC solo si había sesión/estrella de tutorial activa
     const hadStarOrActive = Boolean(tutorialStarCode || isActive);
     set({ tutorialStarCode: null, isMiningCompleted: false, isProvisioningStar: false });
 
@@ -229,11 +224,13 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
   },
 
   setSupplyClaimed: (claimed: boolean) => {
-    try {
-      if (claimed) {
-        localStorage.setItem(TUTORIAL_SUPPLY_CLAIMED_KEY, 'true');
-      }
-    } catch {}
+    if (claimed) {
+      void getScopedKey(TUTORIAL_SUPPLY_CLAIMED_KEY).then((key) => {
+        try {
+          localStorage.setItem(key, 'true');
+        } catch {}
+      });
+    }
     set({ supplyClaimed: claimed });
   },
 
@@ -261,47 +258,17 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
 
   initTutorial: (step = 0, completed = false, supplyAlreadyClaimed = false) => {
     const { isReplay, isAdvancing } = get();
-    // 🛡️ BLINDAJE: Si se está ejecutando una simulación o hay un avance RPC en curso, no sobreescribir el estado
-    if (isReplay || isAdvancing) {
-      return;
-    }
+    if (isReplay || isAdvancing) return;
 
     let safeStep = typeof step === 'number' && step >= 0 ? step : 0;
     const isComp = Boolean(completed);
 
-    // Evitar que un refresco del perfil con desfase revierta un paso ya avanzado
     if (get().isActive && !get().isCompleted && safeStep < get().currentStep) {
       safeStep = get().currentStep;
     }
 
-    // Determinar si el Supply Drop ya fue reclamado previamente
-    let wasSupplyClaimed = Boolean(supplyAlreadyClaimed);
-    if (!wasSupplyClaimed) {
-      try {
-        wasSupplyClaimed = localStorage.getItem(TUTORIAL_SUPPLY_CLAIMED_KEY) === 'true';
-      } catch {}
-    }
-    // Si la DB ya tenía tutorial_step > 0 o tutorial_completed, el supply drop ya fue reclamado
-    if (safeStep > 0 || isComp) {
-      wasSupplyClaimed = true;
-    }
+    let wasSupplyClaimed = Boolean(supplyAlreadyClaimed) || safeStep > 0 || isComp;
 
-    // Si el jugador está en Fase 0 pero el Supply Drop ya fue reclamado, saltar automáticamente a Fase 1
-    if (!isComp && safeStep === 0 && wasSupplyClaimed) {
-      safeStep = 1;
-      // Sincronizar en background en user_profiles si corresponde
-      supabase.auth.getSession().then(({ data: { session } }) => {
-        if (session?.user?.id) {
-          supabase
-            .from('user_profiles')
-            .update({ tutorial_step: 1 })
-            .eq('id', session.user.id)
-            .then(() => {});
-        }
-      });
-    }
-
-    // Revisar si el jugador pausó la calibración explícitamente en la sesión actual
     let isPausedLocally = false;
     try {
       isPausedLocally = sessionStorage.getItem(TUTORIAL_DISMISSED_KEY) === 'true';
@@ -315,28 +282,40 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
       isActive: willBeActive,
       isReplay: false,
     });
+
+    void getScopedKey(TUTORIAL_SUPPLY_CLAIMED_KEY).then((key) => {
+      try {
+        if (localStorage.getItem(key) === 'true' && !get().isCompleted && get().currentStep === 0) {
+          set({ supplyClaimed: true, currentStep: 1, isActive: !isPausedLocally });
+        }
+      } catch {}
+    });
+
     if (willBeActive) {
-      get().provisionTutorialStar();
+      void get().provisionTutorialStar();
     }
   },
 
   completeCurrentStep: async (expectedStep: number) => {
     const { isReplay, currentStep, isLoading, isAdvancing } = get();
     if (isLoading || isAdvancing) return false;
-    if (expectedStep !== currentStep) return false;
+    if (expectedStep !== currentStep) {
+      console.warn('[GD_TUTORIAL] Paso no coincide:', { expectedStep, currentStep });
+      return false;
+    }
 
     set({ isLoading: true, isAdvancing: true });
 
-    // Si completa la Fase 0, marcar supplyClaimed = true
     if (expectedStep === 0) {
-      try {
-        localStorage.setItem(TUTORIAL_SUPPLY_CLAIMED_KEY, 'true');
-      } catch {}
+      void getScopedKey(TUTORIAL_SUPPLY_CLAIMED_KEY).then((key) => {
+        try {
+          localStorage.setItem(key, 'true');
+        } catch {}
+      });
       set({ supplyClaimed: true });
     }
 
     try {
-      // 1. Llamar a la RPC oficial de Supabase (solo si el paso está soportado en servidor o en curso)
       let data: any = null;
       if (expectedStep <= 5) {
         const { data: rpcData, error } = await supabase.rpc('advance_gd_tutorial_step', {
@@ -349,21 +328,18 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
         data = rpcData;
       }
 
-      const rawNextStep = (data && typeof data.next_step === 'number')
-        ? data.next_step
-        : expectedStep + 1;
-      // Garantizar progresión por los pasos 6 (Minería NPC) y 7 (Dominación & PvP NPC)
+      const rawNextStep =
+        data && typeof data.next_step === 'number' ? data.next_step : expectedStep + 1;
       const nextStep = Math.max(expectedStep + 1, rawNextStep);
       const isFinalDone = expectedStep >= FINAL_TUTORIAL_STEP || nextStep > FINAL_TUTORIAL_STEP;
 
-      // Resumen del botín entregado
       let rewardText: string | null = null;
       if (data?.reward && expectedStep < 5) {
-        rewardText = typeof data.reward === 'string'
-          ? data.reward
-          : data.reward.description || JSON.stringify(data.reward);
+        rewardText =
+          typeof data.reward === 'string'
+            ? data.reward
+            : data.reward.description || JSON.stringify(data.reward);
       } else {
-        // Fallback descriptivo según la fase completada
         switch (expectedStep) {
           case 0:
             rewardText = '1x Light Hunter (360d) + 1,000 Metal + 1,000 Crystal';
@@ -392,15 +368,12 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
         }
       }
 
-      // Al completar un paso, limpiamos la pausa de sesión para que continúe el flujo
       try {
         sessionStorage.removeItem(TUTORIAL_DISMISSED_KEY);
       } catch {}
 
-      // Activar auto-fadeout del toast
       get().setLastRewardToast(rewardText);
 
-      // Si es el cierre de la Fase Final (Paso 7), mostramos modal de graduación y limpiamos estrella NPC
       if (isFinalDone) {
         set({
           currentStep: FINAL_TUTORIAL_STEP + 1,
@@ -414,7 +387,7 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
           isLoading: false,
           isAdvancing: false,
         });
-        get().cleanupTutorialStar();
+        void get().cleanupTutorialStar();
       } else {
         set({
           currentStep: nextStep,
@@ -425,11 +398,12 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
         });
       }
 
-      // Disparar eventos para refrescar balances, inventario y expediciones
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('gd_tutorial_step_advanced', {
-          detail: { step: nextStep, isCompleted: isFinalDone, reward: rewardText }
-        }));
+        window.dispatchEvent(
+          new CustomEvent('gd_tutorial_step_advanced', {
+            detail: { step: nextStep, isCompleted: isFinalDone, reward: rewardText },
+          })
+        );
         window.dispatchEvent(new CustomEvent('gd_refresh_inventory'));
         window.dispatchEvent(new CustomEvent('gd_refresh_profile'));
       }
@@ -450,7 +424,7 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
         isAdvancing: false,
       });
       if (isFinalDone) {
-        get().cleanupTutorialStar();
+        void get().cleanupTutorialStar();
       }
       return true;
     }
@@ -461,11 +435,10 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
       sessionStorage.removeItem(TUTORIAL_DISMISSED_KEY);
     } catch {}
 
-    get().cleanupTutorialStar();
+    void get().cleanupTutorialStar();
 
     const { supplyClaimed, isCompleted } = get();
-    // Como el botón de Supply Drop solo aparece una vez por cuenta, si ya fue reclamado o completado, iniciar en Fase 1
-    const replayStartStep = (supplyClaimed || isCompleted) ? 1 : 0;
+    const replayStartStep = supplyClaimed || isCompleted ? 1 : 0;
 
     set({
       currentStep: replayStartStep,
@@ -477,12 +450,13 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
       isMiningCompleted: false,
       isDominationTutCompleted: false,
       showGraduationModal: false,
-      lastRewardToast: replayStartStep === 1
-        ? 'MODO SIMULACIÓN INICIADO // FASE 02: ARSENAL'
-        : 'MODO SIMULACIÓN INICIADO // REPASO DE CALIBRACIÓN',
+      lastRewardToast:
+        replayStartStep === 1
+          ? 'MODO SIMULACIÓN INICIADO // FASE 02: ARSENAL'
+          : 'MODO SIMULACIÓN INICIADO // REPASO DE CALIBRACIÓN',
     });
 
-    get().provisionTutorialStar();
+    void get().provisionTutorialStar();
   },
 
   dismissTutorial: () => {
@@ -490,7 +464,7 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
       sessionStorage.setItem(TUTORIAL_DISMISSED_KEY, 'true');
     } catch {}
 
-    get().cleanupTutorialStar();
+    void get().cleanupTutorialStar();
     set({
       isActive: false,
       isMiningCompleted: false,
@@ -504,14 +478,13 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
     } catch {}
 
     const { currentStep, supplyClaimed } = get();
-    // Si estaba en 0 pero el supply ya está reclamado, reanudar en 1
-    const targetStep = (currentStep === 0 && supplyClaimed) ? 1 : currentStep;
+    const targetStep = currentStep === 0 && supplyClaimed ? 1 : currentStep;
 
     set({
       currentStep: targetStep,
       isActive: true,
     });
 
-    get().provisionTutorialStar();
+    void get().provisionTutorialStar();
   },
 }));
