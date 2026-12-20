@@ -7,6 +7,7 @@ interface Props {
 interface State {
   hasError: boolean;
   error: Error | null;
+  componentStack: string | null;
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -15,15 +16,22 @@ export class ErrorBoundary extends Component<Props, State> {
     this.state = {
       hasError: false,
       error: null,
+      componentStack: null,
     };
   }
 
-  public static getDerivedStateFromError(error: Error): State {
+  public static getDerivedStateFromError(error: Error): Partial<State> {
     return { hasError: true, error };
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('[GALAXYDUST_KERNEL_ERROR]:', error, errorInfo);
+    console.error(
+      '[GALAXYDUST_KERNEL_ERROR]:',
+      error?.message || error,
+      error?.stack || '',
+      errorInfo?.componentStack || ''
+    );
+    this.setState({ componentStack: errorInfo?.componentStack || null });
   }
 
   public render(): ReactNode {
@@ -81,9 +89,14 @@ export class ErrorBoundary extends Component<Props, State> {
                 textAlign: 'left',
                 overflowX: 'auto',
                 marginBottom: '20px',
-                maxHeight: '100px',
+                maxHeight: '140px',
               }}>
-                {this.state.error.message || String(this.state.error)}
+                <div>{this.state.error.message || String(this.state.error)}</div>
+                {this.state.componentStack && (
+                  <pre style={{ margin: '6px 0 0 0', fontSize: '9px', opacity: 0.85, whiteSpace: 'pre-wrap' }}>
+                    {this.state.componentStack.trim().split('\n').slice(0, 6).join('\n')}
+                  </pre>
+                )}
               </div>
             )}
 

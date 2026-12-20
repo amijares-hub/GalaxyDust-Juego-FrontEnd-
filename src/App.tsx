@@ -33,15 +33,6 @@ function AppContent() {
     return () => clearTimeout(timer);
   }, []);
 
-  // 0. PRIORIDAD MÁXIMA: Versión obsoleta — bloquear TODO el juego y mostrar modal
-  if (showUpdateModal) {
-    return (
-      <ErrorBoundary>
-        <ForceUpdateModal latestVersion={latestVersion} />
-      </ErrorBoundary>
-    );
-  }
-
   // 1. PRIORIDAD ABSOLUTA: SI ES RECUPERACIÓN DE CONTRASEÑA, RENDERIZAR AuthView DE INMEDIATO
   const isRecoveryMode =
     typeof window !== 'undefined' &&
@@ -89,6 +80,15 @@ function AppContent() {
       window.dispatchEvent(new CustomEvent('gd_play_bg_music'));
     }
   }, [user, showNewPasswordModal, screen, isRecoveryMode, isPreloaderFinished]);
+
+  // 0. PRIORIDAD MÁXIMA: Versión obsoleta — bloquear TODO el juego y mostrar modal (después de todos los hooks)
+  if (showUpdateModal) {
+    return (
+      <ErrorBoundary>
+        <ForceUpdateModal latestVersion={latestVersion} />
+      </ErrorBoundary>
+    );
+  }
 
   // Si es recuperación de contraseña
   if (isRecoveryMode) {
