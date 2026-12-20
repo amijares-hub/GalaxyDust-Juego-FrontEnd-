@@ -1,19 +1,19 @@
 {
-  "version": "1.1.5",
-  "notes": "Release oficial v1.1.5 de Galaxy Dust Online con sistema completo de Minería Orbital AAA, integración guiada con GD Tutorial (estrella temporal en servidor), caché persistente de cero egress redundante (CachedImage/assetCache), y blindaje anti-exploit y de recuperación en consultas.",
-  "pub_date": "2026-12-02T16:37:21Z",
-  "platforms": {
-    "windows-x86_64": {
-      "signature": "",
-      "url": "https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v1.1.5/GalaxyDust_1.1.5_x64-setup.exe"
-    },
-    "x86_64-pc-windows-msvc": {
-      "signature": "",
-      "url": "https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v1.1.5/GalaxyDust_1.1.5_x64-setup.exe"
-    },
-    "android-aarch64": {
-      "signature": "",
-      "url": "https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v1.1.5/GalaxyDust_1.1.5.apk"
-    }
-  }
+    "version":  "1.1.6",
+    "notes":  "Release oficial v1.1.6 de Galaxy Dust Online: rediseño visual AAA sci-fi, Dominación y Combate PvP en 2 columnas, Rankings bajo demanda, integración completa de Skills Bloques 1-4, Minería Orbital NPC-MIN-01 y Dominación NPC-DOM-01, y correcciones de estabilidad.",
+    "pub_date":  "2026-12-19T16:29:18Z",
+    "platforms":  {
+                      "windows-x86_64":  {
+                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSc055V1V0ZkI3TGtSTUtYQ0pmWjF2eUc4ZzRKeldDTGtuK1huTER2TjFmcmJPVkV5VFBFeEsyVUp3RjgzUHZZdTZKbE55bENGTVk1aDRKSG1ZNno5NHJMYmpsNm03L2dnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Njk3NTEwCWZpbGU6R2FsYXh5RHVzdF8xLjEuNl94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4xLjYKSUJoMW13NXhpNitHdFp2UkQ2ajhBRm83WTV4YWNyeVRMQWpiblAzY3g4aFpGOGVIUmY1UTgvYUNnK0ZFOVRBV3ZTVWRNYUQxSGZBQ2JTTC9SOWNoREE9PQo=",
+                                             "url":  "https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v1.1.6/GalaxyDust_1.1.6_x64-setup.exe"
+                                         },
+                      "x86_64-pc-windows-msvc":  {
+                                                     "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSc055V1V0ZkI3TGtSTUtYQ0pmWjF2eUc4ZzRKeldDTGtuK1huTER2TjFmcmJPVkV5VFBFeEsyVUp3RjgzUHZZdTZKbE55bENGTVk1aDRKSG1ZNno5NHJMYmpsNm03L2dnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Njk3NTEwCWZpbGU6R2FsYXh5RHVzdF8xLjEuNl94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4xLjYKSUJoMW13NXhpNitHdFp2UkQ2ajhBRm83WTV4YWNyeVRMQWpiblAzY3g4aFpGOGVIUmY1UTgvYUNnK0ZFOVRBV3ZTVWRNYUQxSGZBQ2JTTC9SOWNoREE9PQo=",
+                                                     "url":  "https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v1.1.6/GalaxyDust_1.1.6_x64-setup.exe"
+                                                 },
+                      "android-aarch64":  {
+                                              "signature":  "",
+                                              "url":  "https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v1.1.6/GalaxyDust_1.1.6.apk"
+                                          }
+                  }
 }
