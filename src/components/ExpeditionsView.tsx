@@ -2802,10 +2802,10 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 gap-2 overflow-y-auto lg:overflow-hidden custom-scrollbar">
-                <aside className="lg:col-span-2 lg:h-full min-h-0 bg-[#040b13]/95 border border-cyan-500/30 rounded-lg p-1.5 lg:p-2 flex flex-row lg:flex-col justify-between gap-2 shrink-0 max-h-[48px] lg:max-h-none overflow-hidden">
-                  <div className="flex flex-row lg:flex-col items-center lg:items-stretch gap-1 lg:space-y-1.5 min-w-0 min-h-0 flex-1 overflow-x-auto lg:overflow-x-visible lg:overflow-y-auto no-scrollbar lg:custom-scrollbar">
-                    <div className="hidden lg:block text-[8.5px] font-black tracking-[0.18em] text-cyan-300/85 uppercase px-1 pb-1 border-b border-cyan-950">
+              <div className="flex-1 min-h-0 grid grid-cols-[180px_minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)] gap-1.5 lg:gap-2 overflow-hidden">
+                <aside className="h-full min-h-0 bg-[#040b13]/95 border border-cyan-500/30 rounded-lg p-1.5 lg:p-2 flex flex-col justify-between gap-1.5 lg:gap-2 overflow-hidden">
+                  <div className="space-y-1 lg:space-y-1.5 min-h-0 flex-1 overflow-y-auto custom-scrollbar">
+                    <div className="text-[8px] lg:text-[8.5px] font-black tracking-[0.18em] text-cyan-300/85 uppercase px-1 pb-1 border-b border-cyan-950">
                       CATEGORÍA
                     </div>
                     {leftMenuOptions.map((opt) => {
@@ -2828,17 +2828,17 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                             playSfx(660);
                             setCurrentLeftCategory(opt);
                           }}
-                          className={`shrink-0 lg:w-full px-2 py-1 lg:py-1.5 rounded border text-[8px] lg:text-[8.5px] font-black uppercase flex items-center justify-between gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                          className={`w-full px-1.5 lg:px-2 py-1 lg:py-1.5 rounded border text-[8px] lg:text-[8.5px] font-black uppercase flex items-center justify-between gap-1 cursor-pointer transition-colors ${
                             active
                               ? 'bg-[#082234] border-cyan-400 text-cyan-200'
                               : 'bg-[#050d16] border-transparent text-zinc-400 hover:text-zinc-200 hover:border-cyan-900'
                           }`}
                         >
-                          <span className="flex items-center gap-1.5 truncate">
+                          <span className="flex items-center gap-1 lg:gap-1.5 truncate">
                             {getCategoryIcon(opt)}
                             <span className="truncate">{labelMap[opt]}</span>
                           </span>
-                          <span className="text-[7.5px] text-cyan-300/80 shrink-0">{countVal}</span>
+                          <span className="text-[7px] lg:text-[7.5px] text-cyan-300/80 shrink-0">{countVal}</span>
                         </button>
                       );
                     })}
@@ -2852,8 +2852,8 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                   </div>
                 </aside>
 
-                <div className="lg:col-span-7 flex-1 lg:h-full min-h-0 flex flex-col gap-2 overflow-visible lg:overflow-hidden">
-                  <div className="flex-1 lg:h-[54%] min-h-[190px] lg:min-h-[160px] bg-[#040b13]/95 border border-cyan-500/30 rounded-lg p-2.5 flex flex-col gap-2 overflow-hidden">
+                <div className="h-full min-h-0 flex flex-col gap-1.5 lg:gap-2 overflow-hidden">
+                  <div className="h-[54%] min-h-0 bg-[#040b13]/95 border border-cyan-500/30 rounded-lg p-1.5 lg:p-2.5 flex flex-col gap-1.5 lg:gap-2 overflow-hidden">
                     <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 border-b border-cyan-950 pb-1.5">
                       <span className="text-[10px] font-black tracking-[0.16em] text-cyan-200 uppercase">
                         DISPONIBLES: {currentLeftCategory.toUpperCase()} (

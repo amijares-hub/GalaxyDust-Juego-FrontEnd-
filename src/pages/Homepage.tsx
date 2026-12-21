@@ -776,7 +776,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
         </button>
       </div>
 
-      <main className="gd-mobile-scroll-y lg:overflow-hidden flex-1 min-h-0 w-full relative flex flex-col items-stretch pr-10 lg:pr-0">
+      <main className="gd-mobile-scroll-y lg:overflow-hidden flex-1 min-h-0 w-full relative flex flex-col items-stretch pr-10 lg:pr-0 pb-12 lg:pb-0">
         <AnimatePresence mode="wait">
           {activeTab === 'home' &&
             (activeWindow === 'home' ? (

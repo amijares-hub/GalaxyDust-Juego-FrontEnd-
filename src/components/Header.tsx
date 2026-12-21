@@ -202,7 +202,7 @@ export const Header: React.FC<HeaderProps> = ({
               key={tab.id}
               data-tutorial-id={tutorialId}
               onClick={() => onSelectTab && onSelectTab(tab.id)}
-              className={`relative text-[10px] md:text-sm font-bold tracking-wider px-2 md:px-4 py-1 md:py-1.5 rounded-md uppercase transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`relative text-[9.5px] md:text-sm font-bold tracking-wider px-1.5 md:px-4 py-1 md:py-1.5 rounded-md uppercase transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 isActive
                   ? 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/70 shadow-[0_0_14px_rgba(0,242,255,0.3)] font-black'
                   : 'bg-[#040910]/70 text-zinc-400 border border-transparent hover:text-white hover:bg-cyan-950/40 hover:border-cyan-800/40'

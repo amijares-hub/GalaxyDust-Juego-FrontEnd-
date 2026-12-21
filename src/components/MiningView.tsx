@@ -959,13 +959,13 @@ export const MiningView: React.FC<MiningViewProps> = ({
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2 overflow-hidden">
-        <div className="lg:col-span-3 h-full min-h-0 bg-[#050d16] border border-cyan-500/30 rounded p-2.5 flex flex-col justify-between gap-2 overflow-hidden">
-          <div className="space-y-1.5 shrink-0">
-            <div className="text-[10px] font-black tracking-[0.16em] text-cyan-300 uppercase">
+      <div className="flex-1 min-h-0 grid grid-cols-[180px_minmax(0,1fr)] lg:grid-cols-12 gap-1.5 lg:gap-2 overflow-hidden">
+        <div className="lg:col-span-3 h-full min-h-0 bg-[#050d16] border border-cyan-500/30 rounded p-1.5 lg:p-2.5 pb-14 lg:pb-2.5 flex flex-col justify-between gap-1.5 lg:gap-2 overflow-y-auto custom-scrollbar">
+          <div className="space-y-1 shrink-0">
+            <div className="text-[8.5px] lg:text-[10px] font-black tracking-[0.14em] lg:tracking-[0.16em] text-cyan-300 uppercase">
               SELECCIONAR CATEGORÍA
             </div>
-            <div className="space-y-1">
+            <div className="space-y-0.5 lg:space-y-1">
               {(
                 [
                   { id: 'FLOTA', label: 'FLOTA', icon: Layers },
@@ -985,13 +985,13 @@ export const MiningView: React.FC<MiningViewProps> = ({
                       playSfx(660);
                       setSelectedCategory(cat.id);
                     }}
-                    className={`w-full rounded border px-2.5 py-1.5 flex items-center gap-2 text-[10px] font-black uppercase cursor-pointer transition-colors ${
+                    className={`w-full rounded border px-2 py-1 lg:px-2.5 lg:py-1.5 flex items-center gap-1.5 lg:gap-2 text-[8.5px] lg:text-[10px] font-black uppercase cursor-pointer transition-colors ${
                       active
                         ? 'bg-[#082234] border-cyan-400 text-cyan-200'
                         : 'bg-[#040910] border-cyan-500/15 text-zinc-300 hover:border-cyan-400/40'
                     }`}
                   >
-                    <IconComp className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                    <IconComp className="w-3 h-3 lg:w-3.5 lg:h-3.5 text-cyan-300 shrink-0" />
                     <span className="truncate">{cat.label}</span>
                   </button>
                 );
@@ -999,8 +999,8 @@ export const MiningView: React.FC<MiningViewProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 min-h-0 flex flex-col gap-1 overflow-hidden">
-            <span className="text-[9.5px] font-black tracking-[0.14em] text-cyan-300/85 uppercase shrink-0">
+          <div className="flex-1 min-h-[70px] flex flex-col gap-1 overflow-hidden">
+            <span className="text-[8.5px] lg:text-[9.5px] font-black tracking-[0.12em] lg:tracking-[0.14em] text-cyan-300/85 uppercase shrink-0">
               SECTOR MINABLE ({combinedSectors.length})
             </span>
             <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-0.5 custom-scrollbar">
@@ -1069,8 +1069,8 @@ export const MiningView: React.FC<MiningViewProps> = ({
           </div>
         </div>
 
-        <div className="lg:col-span-9 h-full min-h-0 flex flex-col gap-2 overflow-hidden">
-          <div className="h-[52%] min-h-[165px] bg-[#050d16] border border-cyan-500/30 rounded p-2.5 flex flex-col gap-2 overflow-hidden">
+        <div className="lg:col-span-9 h-full min-h-0 flex flex-col gap-1.5 lg:gap-2 overflow-hidden">
+          <div className="h-[52%] min-h-0 bg-[#050d16] border border-cyan-500/30 rounded p-1.5 lg:p-2.5 flex flex-col gap-1.5 lg:gap-2 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2">
                 <span className="text-[11px] font-black tracking-[0.14em] text-cyan-300 uppercase">
