@@ -50,9 +50,7 @@ function AppContent() {
 
     const tryLandscapeLock = () => {
       try {
-        if (window.screen?.orientation && 'lock' in window.screen.orientation) {
-          (window.screen.orientation as any).lock('landscape').catch(() => {});
-        }
+        (window.screen?.orientation as any)?.lock?.('landscape')?.catch?.(() => {});
       } catch {
         // Ignorado de forma segura en navegadores o entornos restringidos
       }
@@ -64,11 +62,11 @@ function AppContent() {
       tryLandscapeLock();
     };
 
-    window.addEventListener('click', handleFirstInteraction, { once: true, passive: true });
+    window.addEventListener('pointerdown', handleFirstInteraction, { once: true, passive: true });
     window.addEventListener('touchstart', handleFirstInteraction, { once: true, passive: true });
 
     return () => {
-      window.removeEventListener('click', handleFirstInteraction);
+      window.removeEventListener('pointerdown', handleFirstInteraction);
       window.removeEventListener('touchstart', handleFirstInteraction);
     };
   }, []);

@@ -687,10 +687,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
   );
 
   return (
-    <div className="w-full h-full max-h-full font-mono text-left select-none text-white flex flex-col min-h-0 overflow-y-auto custom-scrollbar p-1.5 sm:p-2.5 gap-2">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 flex-1 min-h-0 items-stretch">
-        <aside className="lg:col-span-3 bg-[#050c14]/95 border border-cyan-500/30 rounded-lg p-3 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between border-b border-cyan-500/20 pb-1.5">
+    <div className="w-full h-full max-h-full font-mono text-left select-none text-white flex flex-col min-h-0 overflow-hidden p-1.5 sm:p-2.5 gap-2">
+      <div className="flex flex-col lg:grid lg:grid-cols-12 gap-2 lg:gap-2.5 flex-1 min-h-0 items-stretch">
+        <aside className="lg:col-span-3 bg-[#050c14]/95 border border-cyan-500/30 rounded-lg p-1.5 lg:p-3 flex flex-row lg:flex-col items-center lg:items-stretch gap-2 lg:gap-2.5 shrink-0 max-h-[52px] lg:max-h-none">
+          <div className="hidden lg:flex items-center justify-between border-b border-cyan-500/20 pb-1.5">
             <span className="text-[9.5px] font-black tracking-[0.22em] text-cyan-300 uppercase">
               INVENTARIO
             </span>
@@ -707,7 +707,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
             </button>
           </div>
 
-          <div className="bg-[#071521] border border-cyan-500/35 rounded-lg px-3 py-2">
+          <div className="hidden lg:block bg-[#071521] border border-cyan-500/35 rounded-lg px-3 py-2">
             <div className="text-[7.5px] tracking-[0.18em] text-cyan-300/75 uppercase">
               PODER DE ACTIVOS
             </div>
@@ -716,7 +716,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
             </div>
           </div>
 
-          <nav className="flex-1 flex flex-col gap-1 overflow-y-auto pr-0.5 custom-scrollbar">
+          <div className="flex lg:hidden items-center gap-1.5 px-2 py-1 rounded bg-[#071521] border border-cyan-500/35 shrink-0">
+            <span className="text-[7px] text-cyan-300/80 uppercase font-bold">POW</span>
+            <span className="text-[10px] font-black text-cyan-300">{assetsPowerTotal.toLocaleString()}</span>
+          </div>
+
+          <nav className="flex-1 min-w-0 flex flex-row lg:flex-col gap-1 overflow-x-auto lg:overflow-x-visible lg:overflow-y-auto no-scrollbar pr-0.5 lg:custom-scrollbar">
             {SIDEBAR_CATEGORIES.map((cat) => {
               const active = selectedCategory === cat.key;
               return (
@@ -728,10 +733,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
                     setSelectedCategory(cat.key);
                     setCurrentPage(1);
                   }}
-                  className={`w-full px-2.5 py-1.5 rounded text-[8.5px] font-bold tracking-wider uppercase flex items-center justify-between cursor-pointer transition-colors ${
+                  className={`shrink-0 lg:w-full px-2.5 py-1 lg:py-1.5 rounded text-[8px] lg:text-[8.5px] font-bold tracking-wider uppercase flex items-center justify-between gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-[#0b2333] border border-cyan-400/70 text-cyan-200'
-                      : 'bg-transparent border border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-[#07111a]/70'
+                      : 'bg-[#04080e]/60 lg:bg-transparent border border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-[#07111a]/70'
                   }`}
                 >
                   <span className="truncate">{cat.label}</span>
@@ -744,7 +749,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
           </nav>
         </aside>
 
-        <section className="lg:col-span-9 bg-[#050c14]/95 border border-cyan-500/30 rounded-lg p-3 flex flex-col justify-between gap-2.5 min-h-[460px]">
+        <section className="lg:col-span-9 bg-[#050c14]/95 border border-cyan-500/30 rounded-lg p-2 lg:p-3 flex flex-col justify-between gap-2 lg:gap-2.5 flex-1 min-h-0 lg:min-h-[460px] overflow-y-auto lg:overflow-visible custom-scrollbar">
           <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-cyan-500/20 pb-2">
             <select
               value={rarityFilter}

@@ -8,6 +8,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { chatService, ChatMessage } from '../services/chatService';
 import { GalaxyFrame } from './CanView';
+import { resolveAvatarUrl } from '../lib/avatars';
 
 interface ChatSystemProps {
   userAllianceName?: string;
@@ -30,29 +31,8 @@ interface UserProfileData {
 }
 
 const QUICK_EMOJIS = ['🚀', '⚔️', '🛡️', '💎', '🔥', '👑', '🌌', '💥', '🛸', '⭐', '😎', '👍', '🎯', '⚡', '🏆', '👽'];
-const DEFAULT_COMMANDER_AVATAR =
-  'https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Assets%20para%20la%20Pagina%20Web/Avatares%20de%20Comandantes/1.png';
 const MAX_PROFILE_LOOKUP = 200;
 const PROFILE_REFRESH_COOLDOWN_MS = 15000;
-
-const resolveAvatarUrl = (url?: string | null): string => {
-  if (!url || typeof url !== 'string' || url.trim() === '') return DEFAULT_COMMANDER_AVATAR;
-  const clean = url.trim();
-
-  if (
-    clean.includes('unsplash.com') ||
-    clean.includes('mixkit') ||
-    clean.includes('ui-avatars') ||
-    clean.includes('photo-') ||
-    clean.includes('svg')
-  ) {
-    return DEFAULT_COMMANDER_AVATAR;
-  }
-
-  if (clean.startsWith('http://') || clean.startsWith('https://')) return clean;
-  const fileName = clean.endsWith('.png') ? clean : `${clean}.png`;
-  return `https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/Assets%20para%20la%20Pagina%20Web/Avatares%20de%20Comandantes/${fileName}`;
-};
 
 const getStartOfTodayUtc = (): number => {
   const now = new Date();

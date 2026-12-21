@@ -23,6 +23,7 @@ import { useNotifications } from '../hooks/useNotifications';
 import { getCachedMediaUrl } from '../lib/assetCache';
 import { CachedImage } from '../components/CachedImage';
 import { MiningView } from '../components/MiningView';
+import { resolveAvatarUrl } from '../lib/avatars';
 
 const USER_PROFILES_HUD_COLUMNS =
   'id, gd_coin, quantum_credit, phantom_coin, metal, crystal, deuterium, dark_matter, avatar_url, tutorial_step, tutorial_completed';
@@ -73,20 +74,6 @@ interface ToastNotification {
 const isValidUUID = (str?: string | null): boolean => {
   if (!str) return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str);
-};
-
-const SAFE_FALLBACK_AVATAR =
-  'https://images.unsplash.com/photo-1566492031773-4f4e44671857?q=80&w=200&auto=format&fit=crop';
-
-const resolveAvatarUrl = (rawUrl?: string): string => {
-  if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.trim() === '') {
-    return SAFE_FALLBACK_AVATAR;
-  }
-  const clean = rawUrl.trim();
-  if (clean.startsWith('http://') || clean.startsWith('https://')) {
-    return clean;
-  }
-  return `https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/galaxy-assets/${clean.replace(/^\//, '')}`;
 };
 
 const getNotifiedExpeditionIds = (userId: string): Set<string> => {
@@ -606,7 +593,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
 
   return (
     <div
-      className="game-viewport-lock w-full h-full bg-[#04080e] flex flex-col items-stretch overflow-hidden bg-cover bg-center bg-no-repeat bg-fixed font-sans select-none text-white relative"
+      className="game-viewport-lock gd-mobile-safe-shell w-full h-full bg-[#04080e] flex flex-col items-stretch overflow-hidden bg-cover bg-center bg-no-repeat bg-fixed font-sans select-none text-white relative"
       style={{ backgroundImage: `url('${cachedBgUrl}')` }}
     >
       <div className="fixed inset-0 bg-[#04080e]/60 backdrop-blur-[1px] z-0 pointer-events-none" />
@@ -789,7 +776,7 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
         </button>
       </div>
 
-      <main className="flex-1 min-h-0 w-full overflow-hidden relative flex flex-col items-stretch">
+      <main className="gd-mobile-scroll-y lg:overflow-hidden flex-1 min-h-0 w-full relative flex flex-col items-stretch pr-10 lg:pr-0">
         <AnimatePresence mode="wait">
           {activeTab === 'home' &&
             (activeWindow === 'home' ? (

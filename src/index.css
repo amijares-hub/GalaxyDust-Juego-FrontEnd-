@@ -255,3 +255,22 @@ html, body, #root {
     overflow-y: auto;
   }
 }
+
+/* Solo afecta a pantallas móviles en horizontal; PC queda intacto */
+@media (max-width: 915px) and (orientation: landscape) {
+  .gd-mobile-safe-shell {
+    height: 100dvh;
+    max-height: 100dvh;
+    padding-left: max(0.5rem, env(safe-area-inset-left));
+    padding-right: max(0.5rem, env(safe-area-inset-right));
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+    overflow: hidden;
+  }
+
+  .gd-mobile-scroll-y {
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}

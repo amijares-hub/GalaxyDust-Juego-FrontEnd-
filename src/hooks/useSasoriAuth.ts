@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { translateSupabaseAuthError } from '../utils/passwordValidator';
+import { getDefaultAvatarForSeed, resolveAvatarUrl } from '../lib/avatars';
 
 export type ScreenState =
   | 'menu'
@@ -126,7 +127,7 @@ export function useSasoriAuth(): UseSasoriAuthReturn {
       registrationDate: dbProfile?.created_at ? new Date(dbProfile.created_at).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
       mfaEnabled: dbProfile?.mfa_enabled ?? false,
       verified: true,
-      avatarUrl: dbProfile?.avatar_url || `https://api.dicebear.com/7.x/bottts-neutral/svg?seed=${email}`,
+      avatarUrl: resolveAvatarUrl(dbProfile?.avatar_url, email),
       assignedToken: 'GD-SEC-' + authUser.id.slice(0, 8).toUpperCase(),
       mustResetPassword: Boolean(dbProfile?.must_reset_password),
     };
@@ -285,9 +286,11 @@ export function useSasoriAuth(): UseSasoriAuthReturn {
 
     try {
       const defaultUsername = email.split('@')[0].trim().toUpperCase();
+      const defaultAvatarUrl = getDefaultAvatarForSeed(email);
       const metaPayload = {
         username: metadata?.username || defaultUsername,
         full_name: metadata?.full_name || defaultUsername,
+        avatar_url: resolveAvatarUrl(metadata?.avatar_url, email) || defaultAvatarUrl,
         ...metadata,
       };
 

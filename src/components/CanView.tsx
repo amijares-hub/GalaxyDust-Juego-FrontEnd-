@@ -770,7 +770,7 @@ export const CanView: React.FC<CanViewProps> = ({ triggerNotification }) => {
   };
 
   return (
-    <div className="w-full h-full max-h-full font-mono text-left select-none text-white flex flex-col min-h-0 overflow-y-auto custom-scrollbar p-1.5 sm:p-2.5 gap-2">
+    <div className="w-full h-full max-h-full font-mono text-left select-none text-white flex flex-col min-h-0 overflow-y-auto custom-scrollbar p-1.5 sm:p-2.5 pb-16 lg:pb-2.5 gap-2">
       <div className="shrink-0 bg-[#050c14]/95 border border-cyan-500/35 rounded-lg px-4 py-2 flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-[8px] tracking-[0.22em] text-cyan-300/75 uppercase">
@@ -944,10 +944,10 @@ export const CanView: React.FC<CanViewProps> = ({ triggerNotification }) => {
                 playSfx(660);
                 setActiveModalCategory('TECH');
               }}
-              className="bg-[#04080e]/90 border border-cyan-500/25 hover:border-cyan-400 rounded-lg py-2 px-2 text-center cursor-pointer transition-colors"
+              className="bg-[#04080e]/90 border border-cyan-500/25 hover:border-cyan-400 rounded-lg py-2 px-2 text-center cursor-pointer transition-colors flex flex-col items-center justify-center"
             >
-              <div className="text-[7px] font-bold text-zinc-400 uppercase tracking-wider">
-                BSQ
+              <div className="text-[7px] font-bold text-zinc-400 uppercase tracking-wider flex items-center justify-center gap-1">
+                <span>BSQ</span>
               </div>
               <div className="text-sm font-black text-cyan-300 mt-0.5">{equippedTech.length}</div>
             </button>

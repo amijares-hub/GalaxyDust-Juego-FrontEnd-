@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTutorialStore } from '../store/useTutorialStore';
+import { DEFAULT_COMMANDER_AVATAR, resolveAvatarUrl } from '../lib/avatars';
 
 interface HeaderProps {
   userProfile?: any;
@@ -13,22 +14,7 @@ interface HeaderProps {
   utcTime?: string;
 }
 
-const SAFE_FALLBACK_AVATAR =
-  'https://images.unsplash.com/photo-1566492031773-4f4e44671857?q=80&w=200&auto=format&fit=crop';
-
-const resolveAvatarUrl = (rawUrl?: string): string => {
-  if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.trim() === '') {
-    return SAFE_FALLBACK_AVATAR;
-  }
-  const clean = rawUrl.trim();
-  if (clean.startsWith('http://') || clean.startsWith('https://')) {
-    return clean;
-  }
-  return `https://qldjeysusithpblfrmtq.supabase.co/storage/v1/object/public/galaxy-assets/${clean.replace(
-    /^\/+/,
-    ''
-  )}`;
-};
+const SAFE_FALLBACK_AVATAR = DEFAULT_COMMANDER_AVATAR;
 
 const isTabActive = (currentActive: string = '', tabId: string): boolean => {
   const cleanActive = currentActive.trim().toUpperCase();
@@ -189,17 +175,17 @@ export const Header: React.FC<HeaderProps> = ({
           />
         </div>
         <div className="flex flex-col text-left leading-tight">
-          <span className="text-xs sm:text-sm font-bold font-mono tracking-wider text-white uppercase truncate max-w-[85px] sm:max-w-[140px]">
+          <span className="text-[11px] md:text-sm font-bold font-mono tracking-wider text-white uppercase truncate max-w-[72px] md:max-w-[140px]">
             {userProfile?.username || 'COMANDANTE'}
           </span>
-          <div className="flex items-center gap-1.5 text-[10px] text-cyan-400 font-mono font-bold">
+          <div className="flex items-center gap-1.5 text-[9px] md:text-[10px] text-cyan-400 font-mono font-bold">
             <span>LVL {userProfile?.level ?? 1}</span>
             {utcTime && <span className="text-zinc-500 hidden md:inline">| {utcTime}</span>}
           </div>
         </div>
       </button>
 
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-1 shrink min-w-0 h-full flex-1">
+      <div className="flex items-center gap-1 md:gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-1 shrink min-w-0 h-full flex-1">
         {tabs.map((tab) => {
           const isActive = isTabActive(activeTab, tab.id);
           const tutorialMap: Record<string, string> = {
@@ -216,7 +202,7 @@ export const Header: React.FC<HeaderProps> = ({
               key={tab.id}
               data-tutorial-id={tutorialId}
               onClick={() => onSelectTab && onSelectTab(tab.id)}
-              className={`relative text-xs sm:text-sm font-bold tracking-wider px-3 sm:px-4 py-1.5 rounded-md uppercase transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`relative text-[10px] md:text-sm font-bold tracking-wider px-2 md:px-4 py-1 md:py-1.5 rounded-md uppercase transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 isActive
                   ? 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/70 shadow-[0_0_14px_rgba(0,242,255,0.3)] font-black'
                   : 'bg-[#040910]/70 text-zinc-400 border border-transparent hover:text-white hover:bg-cyan-950/40 hover:border-cyan-800/40'
@@ -231,11 +217,11 @@ export const Header: React.FC<HeaderProps> = ({
         })}
       </div>
 
-      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <div className="flex items-center gap-1 md:gap-2 shrink-0 pr-1 md:pr-0">
         <div className="relative" ref={currencyRef}>
           <button
             onClick={() => toggleDropdown('MONEDA')}
-            className={`px-2.5 py-1 rounded text-[10px] sm:text-[11px] font-bold uppercase tracking-wider transition-all cursor-pointer border ${
+            className={`px-2 md:px-2.5 py-1 rounded text-[9.5px] md:text-[11px] font-bold uppercase tracking-wider transition-all cursor-pointer border whitespace-nowrap ${
               openDropdown === 'MONEDA'
                 ? 'bg-amber-950/90 text-amber-300 border-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.3)]'
                 : 'bg-black/60 text-amber-400 border-amber-900/60 hover:border-amber-500/80 hover:bg-amber-950/30'
@@ -273,7 +259,7 @@ export const Header: React.FC<HeaderProps> = ({
                 tut.setRecursosChecked(true);
               }
             }}
-            className={`px-2.5 py-1 rounded text-[10px] sm:text-[11px] font-bold uppercase tracking-wider transition-all cursor-pointer border ${
+            className={`px-2 md:px-2.5 py-1 rounded text-[9.5px] md:text-[11px] font-bold uppercase tracking-wider transition-all cursor-pointer border whitespace-nowrap ${
               openDropdown === 'RECURSOS'
                 ? 'bg-cyan-950/90 text-cyan-300 border-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.3)]'
                 : 'bg-black/60 text-cyan-300 border-cyan-900/60 hover:border-cyan-500/80 hover:bg-cyan-950/30'
