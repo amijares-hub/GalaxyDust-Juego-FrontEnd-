@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAudioEngine } from '../hooks/useAudioEngine';
+import { useFleetLicense, hasFleetLicense } from '../hooks/useFleetLicense';
 import { GalaxyFrame } from './CanView';
 import { stackAssets } from '../utils/assetStacker';
 import { useTutorialStore } from '../store/useTutorialStore';
@@ -90,7 +91,9 @@ export interface Fleet {
   name: string;
   total_power_score: number;
   ships?: Asset[];
+  astrobots?: Asset[];
   tools?: Asset[];
+  consumables?: Asset[];
   licenses?: Asset[];
 }
 
@@ -549,6 +552,11 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
 
   const [fleets, setFleets] = useState<Fleet[]>([]);
   const [selectedFleet, setSelectedFleet] = useState<Fleet | null>(null);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [isSaveFleetOpen, setIsSaveFleetOpen] = useState<boolean>(false);
+  const [newFleetName, setNewFleetName] = useState<string>('');
+  const [savingFleet, setSavingFleet] = useState<boolean>(false);
+  const { hasLicense: hasFleetLicenseAccess } = useFleetLicense(currentUserId);
   const [activeExpeditions, setActiveExpeditions] = useState<Expedition[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -1311,6 +1319,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
         const user = session?.user;
         if (!user || !isMountedRef.current) return;
         const userId = user.id;
+        setCurrentUserId(userId);
 
         const [flightsData, profileRes, realGCsRes, catalogAssets] = await Promise.all([
           fetchActiveFlightsOnly(userId),
@@ -1386,7 +1395,9 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
             name: f.name || 'Flota Alpha',
             total_power_score: Number(f.total_power_score || 0),
             ships: f.ships || [],
+            astrobots: f.astrobots || [],
             tools: f.tools || [],
+            consumables: f.consumables || [],
             licenses: f.licenses || [],
           }))
         );
@@ -1561,6 +1572,152 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
     if (availableTool[0]) chosen.push(availableTool[0]);
 
     setSelectedAssets(chosen);
+  };
+
+  const handleApplySavedFleet = (fleet: Fleet) => {
+    if (selectedFleet?.id === fleet.id) {
+      playSfx(660);
+      setSelectedFleet(null);
+      return;
+    }
+
+    const savedMembers = [
+      ...(fleet.ships || []),
+      ...(fleet.astrobots || []),
+      ...(fleet.tools || []),
+      ...(fleet.consumables || []),
+      ...(fleet.licenses || []),
+    ];
+
+    const usedIds = new Set<string>();
+    const resolvedAssets: Asset[] = [];
+    let skippedCount = 0;
+
+    for (const member of savedMembers) {
+      const mId = String(member?.id || '').trim();
+      const mSeedId = String(member?.seed_id || '').trim();
+      const mName = String(member?.name || '').trim().toLowerCase();
+
+      const match = inventoryAssets.find((inv) => {
+        if (busyAssetIds.has(inv.id) || usedIds.has(inv.id)) return false;
+        if (mId && inv.id === mId) return true;
+        if (mSeedId && inv.seed_id && inv.seed_id === mSeedId) return true;
+        if (mName && inv.name.trim().toLowerCase() === mName) return true;
+        return false;
+      });
+
+      if (match) {
+        usedIds.add(match.id);
+        resolvedAssets.push(match);
+      } else {
+        skippedCount += 1;
+      }
+    }
+
+    if (resolvedAssets.length === 0) {
+      playSfx(300);
+      triggerNotification?.(
+        `⚠️ LOS ACTIVOS DE "${fleet.name.toUpperCase()}" ESTÁN EN VUELO O NO DISPONIBLES`
+      );
+      return;
+    }
+
+    playSfx(960);
+    setSelectedAssets(resolvedAssets);
+    setSelectedFleet(fleet);
+
+    if (skippedCount > 0) {
+      triggerNotification?.(
+        `⚠️ FLOTA "${fleet.name.toUpperCase()}" CARGADA (${resolvedAssets.length} DISPONIBLES, ${skippedCount} EN VUELO O NO DISPONIBLES)`
+      );
+    } else {
+      triggerNotification?.(
+        `✅ FLOTA "${fleet.name.toUpperCase()}" CARGADA (${resolvedAssets.length} ACTIVOS)`
+      );
+    }
+  };
+
+  const handleOpenSaveFleet = async () => {
+    const licensed = hasFleetLicenseAccess || (await hasFleetLicense(currentUserId));
+    if (!licensed) {
+      playSfx(300);
+      triggerNotification?.(
+        '🔒 REQUIERE LICENCIA DE FLOTA (ID #7). OBTENLA EN EL MARKETPLACE O CANJE PARA GUARDAR FLOTAS PREARMADAS.'
+      );
+      return;
+    }
+    if (!selectedAssets.some((a) => isShipAsset(a.type))) {
+      playSfx(300);
+      triggerNotification?.('⚠️ SELECCIONA AL MENOS UNA NAVE PARA GUARDAR LA FLOTA');
+      return;
+    }
+    playSfx(660);
+    setIsSaveFleetOpen((prev) => !prev);
+  };
+
+  const handleSaveCurrentFleet = async () => {
+    if (savingFleet) return;
+    const licensed = await hasFleetLicense(currentUserId);
+    if (!licensed) {
+      playSfx(300);
+      setIsSaveFleetOpen(false);
+      triggerNotification?.(
+        '🔒 BLOQUEADO: NECESITAS LICENCIA DE FLOTA (ID #7) PARA GUARDAR FLOTAS PREARMADAS.'
+      );
+      return;
+    }
+
+    const cleanName = newFleetName.trim();
+    if (cleanName.length < 3) {
+      playSfx(300);
+      triggerNotification?.('⚠️ EL NOMBRE DE LA FLOTA DEBE TENER AL MENOS 3 CARACTERES');
+      return;
+    }
+
+    const ships = selectedAssets.filter((a) => isShipAsset(a.type));
+    if (ships.length === 0) {
+      playSfx(300);
+      triggerNotification?.('⚠️ LA FLOTA DEBE INCLUIR AL MENOS UNA NAVE');
+      return;
+    }
+
+    const astrobots = selectedAssets.filter((a) =>
+      String(a.type || '').toLowerCase().includes('astrobot')
+    );
+    const tools = selectedAssets.filter((a) => isToolAsset(a.type));
+    const consumables = selectedAssets.filter((a) =>
+      String(a.type || '').toLowerCase().includes('consum')
+    );
+
+    setSavingFleet(true);
+    try {
+      const { data: rpcData, error: rpcError } = await supabase.rpc(
+        'create_custom_fleet_secure',
+        {
+          p_fleet_name: cleanName,
+          p_ship_ids: ships.map((s) => s.id),
+          p_astrobot_ids: astrobots.map((a) => a.id),
+          p_tool_ids: tools.map((t) => t.id),
+          p_consumable_ids: consumables.map((c) => c.id),
+        }
+      );
+
+      if (rpcError) throw rpcError;
+      if (rpcData && rpcData.success === false) {
+        throw new Error(rpcData.error || 'No se pudo guardar la flota.');
+      }
+
+      playSfx(1200);
+      triggerNotification?.(`✅ FLOTA PREARMADA "${cleanName.toUpperCase()}" GUARDADA`);
+      setNewFleetName('');
+      setIsSaveFleetOpen(false);
+      await syncDatabaseData('full');
+    } catch (err: any) {
+      playSfx(300);
+      triggerNotification?.(`⛔ ERROR AL GUARDAR FLOTA: ${err?.message || 'Error desconocido'}`);
+    } finally {
+      setSavingFleet(false);
+    }
   };
 
   const handleOpenJourneyModal = async () => {
@@ -2903,32 +3060,106 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                     </div>
 
                     <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5 custom-scrollbar content-start">
-                      {currentLeftCategory === 'Fleets'
-                        ? fleets.map((fleet) => {
-                            const isSel = selectedFleet?.id === fleet.id;
-                            return (
-                              <div
-                                key={fleet.id}
-                                onClick={() => {
-                                  playSfx(880);
-                                  setSelectedFleet(isSel ? null : fleet);
-                                }}
-                                className={`p-2 rounded border cursor-pointer flex flex-col justify-between ${
-                                  isSel
-                                    ? 'bg-[#082234] border-cyan-400'
-                                    : 'bg-[#050d16] border-cyan-950 hover:border-cyan-700'
-                                }`}
+                      {currentLeftCategory === 'Fleets' ? (
+                        <>
+                          <div className="col-span-full bg-[#06121f] border border-cyan-500/30 rounded p-2 flex flex-wrap items-center justify-between gap-2">
+                            {!hasFleetLicenseAccess ? (
+                              <>
+                                <div className="flex items-center gap-1.5 text-[8px] font-bold text-amber-300 uppercase">
+                                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                  <span>
+                                    REQUIERE LICENCIA DE FLOTA (ID #7) PARA CREAR/GUARDAR FLOTAS PREARMADAS
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playSfx(660);
+                                    triggerNotification?.(
+                                      '🛒 OBTÉN LA LICENCIA DE FLOTA (ID #7) EN EL MARKETPLACE O SECCIÓN DE CANJE.'
+                                    );
+                                  }}
+                                  className="px-2 py-1 rounded bg-amber-500/20 border border-amber-400/60 text-amber-200 hover:bg-amber-500/30 text-[7.5px] font-black uppercase cursor-pointer"
+                                >
+                                  OBTENER LICENCIA DE FLOTA
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <span className="text-[8px] font-bold text-cyan-200 uppercase">
+                                  LICENCIA DE FLOTA ACTIVA • HAZ CLIC EN UNA FLOTA PARA CARGARLA AL DESPACHO
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={handleOpenSaveFleet}
+                                  className="px-2 py-1 rounded bg-cyan-500/20 border border-cyan-400/60 text-cyan-200 hover:bg-cyan-500/30 text-[7.5px] font-black uppercase cursor-pointer"
+                                >
+                                  {isSaveFleetOpen ? 'CERRAR GUARDADO' : '+ GUARDAR SELECCIÓN COMO FLOTA'}
+                                </button>
+                              </>
+                            )}
+                          </div>
+
+                          {isSaveFleetOpen && hasFleetLicenseAccess && (
+                            <div className="col-span-full bg-[#040d17] border border-cyan-400/50 rounded p-2 flex flex-wrap items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={newFleetName}
+                                onChange={(e) => setNewFleetName(e.target.value)}
+                                placeholder="NOMBRE DE FLOTA PREARMADA..."
+                                className="flex-1 min-w-[150px] h-7 bg-[#03070d] border border-cyan-500/40 rounded px-2 text-[8.5px] text-white placeholder-zinc-500 uppercase outline-none focus:border-cyan-300"
+                              />
+                              <button
+                                type="button"
+                                disabled={savingFleet}
+                                onClick={handleSaveCurrentFleet}
+                                className="h-7 px-3 rounded bg-emerald-600/85 hover:bg-emerald-500 text-white text-[8px] font-black uppercase cursor-pointer disabled:opacity-50"
                               >
-                                <span className="text-[8.5px] font-black text-white uppercase truncate">
-                                  {fleet.name}
-                                </span>
-                                <span className="text-[7px] text-cyan-300 mt-1">
-                                  PODER: {fleet.total_power_score} POW
-                                </span>
-                              </div>
-                            );
-                          })
-                        : stackedInventory.map((stack, stackIdx) => {
+                                {savingFleet ? 'GUARDANDO...' : 'GUARDAR FLOTA'}
+                              </button>
+                            </div>
+                          )}
+
+                          {fleets.length === 0 ? (
+                            <div className="col-span-full py-6 text-center text-[8.5px] text-zinc-400 uppercase">
+                              NO TIENES FLOTAS PREARMADAS GUARDADAS.
+                            </div>
+                          ) : (
+                            fleets.map((fleet) => {
+                              const isSel = selectedFleet?.id === fleet.id;
+                              const totalMembers =
+                                (fleet.ships?.length || 0) +
+                                (fleet.astrobots?.length || 0) +
+                                (fleet.tools?.length || 0) +
+                                (fleet.consumables?.length || 0);
+                              return (
+                                <div
+                                  key={fleet.id}
+                                  onClick={() => handleApplySavedFleet(fleet)}
+                                  className={`p-2 rounded border cursor-pointer flex flex-col justify-between transition-colors ${
+                                    isSel
+                                      ? 'bg-[#082234] border-cyan-400'
+                                      : 'bg-[#050d16] border-cyan-950 hover:border-cyan-700'
+                                  }`}
+                                >
+                                  <span className="text-[8.5px] font-black text-white uppercase truncate">
+                                    {fleet.name}
+                                  </span>
+                                  <div className="flex items-center justify-between text-[7px] text-cyan-300 mt-1">
+                                    <span>PODER: {fleet.total_power_score} POW</span>
+                                    {totalMembers > 0 && (
+                                      <span className="text-emerald-300 font-bold">
+                                        {totalMembers} ACT.
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
+                        </>
+                      ) : (
+                        stackedInventory.map((stack, stackIdx) => {
                             const asset = stack.representative;
                             const selectedRowIds = new Set(selectedAssets.map((a) => a.id));
                             const operableInstances = stack.instances.filter(
@@ -3004,19 +3235,36 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                                 </div>
                               </div>
                             );
-                          })}
+                          })
+                      )}
                     </div>
                   </div>
 
                   <div className="h-[48%] lg:h-[46%] min-h-0 bg-[#040b13]/95 border border-cyan-500/30 rounded-lg p-1.5 lg:p-2.5 flex flex-col gap-1 lg:gap-1.5 overflow-hidden">
-                    <div className="flex items-center justify-between text-[9px] font-black tracking-wider uppercase shrink-0">
-                      <span className="text-cyan-200">
+                    <div className="flex items-center justify-between gap-2 text-[9px] font-black tracking-wider uppercase shrink-0">
+                      <span className="text-cyan-200 truncate">
                         ACTIVOS SELECCIONADOS PARA DESPLIEGUE (
                         {selectedAssets.length + (selectedFleet ? 1 : 0)})
                       </span>
-                      <span className="text-[7.5px] text-zinc-500">
-                        SEGUIMIENTO EN EXPEDITIONS IN FLIGHT
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {selectedAssets.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleOpenSaveFleet}
+                            className={`px-2 py-0.5 rounded border text-[7.5px] font-black uppercase flex items-center gap-1 cursor-pointer ${
+                              hasFleetLicenseAccess
+                                ? 'bg-cyan-500/15 border-cyan-400/50 text-cyan-200 hover:bg-cyan-500/25'
+                                : 'bg-amber-500/15 border-amber-400/50 text-amber-200 hover:bg-amber-500/25'
+                            }`}
+                          >
+                            {!hasFleetLicenseAccess && <Lock className="w-2.5 h-2.5" />}
+                            {hasFleetLicenseAccess ? 'GUARDAR FLOTA' : 'LICENCIA #7'}
+                          </button>
+                        )}
+                        <span className="text-[7.5px] text-zinc-500 hidden sm:inline">
+                          SEGUIMIENTO EN EXPEDITIONS IN FLIGHT
+                        </span>
+                      </div>
                     </div>
 
                     <div className="flex-1 min-h-0 grid grid-cols-1 sm:grid-cols-2 gap-2 overflow-hidden">

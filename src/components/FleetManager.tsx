@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Plus, Search, ChevronRight, Check, Zap, ArrowLeft, RefreshCw, Layers } from "lucide-react";
+import { Plus, Search, ChevronRight, Check, Zap, ArrowLeft, RefreshCw, Layers, Lock } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import { InventoryItem } from "../lib/inventoryService";
 import { useAudioEngine } from "../hooks/useAudioEngine";
+import { useFleetLicense, hasFleetLicense } from "../hooks/useFleetLicense";
 import { GalaxyFrame } from "./CanView";
 
 export interface SasoriFleet {
@@ -51,6 +52,7 @@ export const FleetManager: React.FC<FleetManagerProps> = ({ characters, triggerN
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const { playSfx } = useAudioEngine();
+  const { hasLicense: hasFleetLicenseAccess } = useFleetLicense(userId);
 
   const loadFleets = async () => {
     if (!userId) return;
@@ -88,7 +90,12 @@ export const FleetManager: React.FC<FleetManagerProps> = ({ characters, triggerN
     setRarityFilter("ALL");
   };
 
-  const handleStartWizard = () => {
+  const handleStartWizard = (e?: React.MouseEvent) => {
+    if (!hasFleetLicenseAccess) {
+      playSfx(300);
+      triggerNotification("🔒 REQUIERE LICENCIA DE FLOTA (ID #7). OBTENLA EN EL MARKETPLACE O CANJE.", e);
+      return;
+    }
     playSfx(880);
     resetWizard();
     setViewMode("CREATE_WIZARD");
@@ -128,6 +135,12 @@ export const FleetManager: React.FC<FleetManagerProps> = ({ characters, triggerN
 
   const handleSubmitFleet = async (e: React.MouseEvent) => {
     if (!userId) return;
+    const licensed = await hasFleetLicense(userId);
+    if (!licensed) {
+      playSfx(300);
+      triggerNotification("🔒 BLOQUEADO: REQUIERE LICENCIA DE FLOTA (ID #7) PARA GUARDAR FLOTAS PREARMADAS.", e);
+      return;
+    }
     setIsSubmitting(true);
     playSfx(440);
 
@@ -299,12 +312,35 @@ export const FleetManager: React.FC<FleetManagerProps> = ({ characters, triggerN
               {fleets.length > 0 && (
                 <button 
                   onClick={handleStartWizard}
-                  className="flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-white text-[9px] font-black uppercase tracking-widest px-4 py-2 rounded-lg transition-all shadow-[0_0_15px_rgba(34,211,238,0.3)] cursor-pointer"
+                  className={`flex items-center gap-1.5 text-white text-[9px] font-black uppercase tracking-widest px-4 py-2 rounded-lg transition-all cursor-pointer ${
+                    hasFleetLicenseAccess
+                      ? "bg-cyan-600 hover:bg-cyan-500 shadow-[0_0_15px_rgba(34,211,238,0.3)]"
+                      : "bg-amber-600/80 hover:bg-amber-500 border border-amber-400/50"
+                  }`}
                 >
-                  <Plus className="w-3.5 h-3.5" /> CREAR FLOTA
+                  {hasFleetLicenseAccess ? <Plus className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                  {hasFleetLicenseAccess ? "CREAR FLOTA" : "LICENCIA DE FLOTA (#7)"}
                 </button>
               )}
             </div>
+
+            {!hasFleetLicenseAccess && (
+              <div className="mb-4 bg-amber-950/35 border border-amber-500/45 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-left">
+                <div className="flex items-center gap-2 text-[10px] font-mono text-amber-200 uppercase">
+                  <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>REQUIERE LICENCIA DE FLOTA (ID #7) PARA CREAR Y GUARDAR FLOTAS PREARMADAS.</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) =>
+                    triggerNotification("🛒 OBTÉN LA LICENCIA DE FLOTA (ID #7) EN EL MARKETPLACE O CANJE.", e)
+                  }
+                  className="px-3 py-1 rounded bg-amber-500/20 border border-amber-400/60 text-amber-200 hover:bg-amber-500/30 text-[9px] font-black uppercase cursor-pointer"
+                >
+                  OBTENER LICENCIA DE FLOTA
+                </button>
+              </div>
+            )}
 
             {loadingFleets ? (
               <div className="flex-1 flex flex-col items-center justify-center gap-3 py-16">
@@ -324,10 +360,14 @@ export const FleetManager: React.FC<FleetManagerProps> = ({ characters, triggerN
                 </p>
                 <button 
                   onClick={handleStartWizard}
-                  className="flex items-center gap-2 bg-cyan-600 hover:bg-cyan-500 text-white font-black text-[11px] uppercase tracking-[0.2em] px-6 py-3.5 rounded-xl transition-all cursor-pointer shadow-[0_0_25px_rgba(6,182,212,0.4)]"
+                  className={`flex items-center gap-2 text-white font-black text-[11px] uppercase tracking-[0.2em] px-6 py-3.5 rounded-xl transition-all cursor-pointer ${
+                    hasFleetLicenseAccess
+                      ? "bg-cyan-600 hover:bg-cyan-500 shadow-[0_0_25px_rgba(6,182,212,0.4)]"
+                      : "bg-amber-600/80 hover:bg-amber-500 border border-amber-400/50"
+                  }`}
                 >
-                  <Plus className="w-4 h-4" />
-                  + REGISTRAR NUEVA FLOTA DE COMBATE
+                  {hasFleetLicenseAccess ? <Plus className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                  {hasFleetLicenseAccess ? "+ REGISTRAR NUEVA FLOTA DE COMBATE" : "OBTENER LICENCIA DE FLOTA (ID #7)"}
                 </button>
               </div>
             ) : (
