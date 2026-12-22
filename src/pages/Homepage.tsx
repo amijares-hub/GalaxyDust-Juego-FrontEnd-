@@ -730,22 +730,22 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
       />
 
       <div
-        className="fixed top-14 sm:top-16 flex flex-col items-center gap-1.5 sm:gap-2 z-30 font-mono"
+        className="fixed top-12 lg:top-16 flex flex-col items-center gap-1 lg:gap-2 z-30 font-mono"
         style={{ right: 'max(6px, env(safe-area-inset-right))' }}
       >
         <button
           data-tutorial-id="gd-tut-open-flights"
           onClick={() => setShowFlightsModal(true)}
-          className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center bg-[#060d15]/90 text-cyan-300 border border-cyan-500/45 rounded-lg cursor-pointer relative hover:border-cyan-300 transition-all shadow-[0_0_15px_rgba(0,242,255,0.22)]"
+          className="w-6 h-6 lg:w-8 lg:h-8 flex items-center justify-center bg-[#060d15]/90 text-cyan-300 border border-cyan-500/45 rounded-lg cursor-pointer relative hover:border-cyan-300 transition-all shadow-[0_0_15px_rgba(0,242,255,0.22)]"
           title="Expeditions in Flight"
         >
-          <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300" />
+          <Eye className="w-3 h-3 lg:w-4 lg:h-4 text-cyan-300" />
           {readyFlightsCount > 0 ? (
-            <span className="absolute -top-1 -right-1 bg-emerald-400 text-black text-[7.5px] font-black px-1 py-0.2 rounded-full border border-emerald-200 shadow-[0_0_8px_#10b981]">
+            <span className="absolute -top-1 -right-1 bg-emerald-400 text-black text-[7px] lg:text-[7.5px] font-black px-1 py-0.2 rounded-full border border-emerald-200 shadow-[0_0_8px_#10b981]">
               {readyFlightsCount}
             </span>
           ) : activeFlights.length > 0 ? (
-            <span className="absolute -top-1 -right-1 bg-cyan-950 text-cyan-300 text-[7.5px] font-black px-1 py-0.2 rounded-full border border-cyan-500">
+            <span className="absolute -top-1 -right-1 bg-cyan-950 text-cyan-300 text-[7px] lg:text-[7.5px] font-black px-1 py-0.2 rounded-full border border-cyan-500">
               {activeFlights.length}
             </span>
           ) : null}
@@ -756,10 +756,10 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
             setShowNotificationsModal(true);
             refreshNotifications();
           }}
-          className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center bg-[#060d15]/90 text-cyan-300 border border-cyan-500/45 rounded-lg cursor-pointer relative hover:border-cyan-300 transition-all shadow-md"
+          className="w-6 h-6 lg:w-8 lg:h-8 flex items-center justify-center bg-[#060d15]/90 text-cyan-300 border border-cyan-500/45 rounded-lg cursor-pointer relative hover:border-cyan-300 transition-all shadow-md"
           title="Comunicados Oficiales"
         >
-          <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300" />
+          <Bell className="w-3 h-3 lg:w-4 lg:h-4 text-cyan-300" />
           {unreadCount > 0 && (
             <span className="absolute -top-1 -right-1 bg-red-500 text-white font-mono text-[7px] font-black w-3.5 h-3.5 rounded-full flex items-center justify-center shadow-[0_0_8px_rgba(239,68,68,0.8)] border border-black">
               {unreadCount > 99 ? '99+' : unreadCount}
@@ -769,14 +769,14 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
 
         <button
           onClick={() => setShowSettingsModal(true)}
-          className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center bg-[#060d15]/90 text-cyan-300 border border-cyan-500/45 rounded-lg cursor-pointer hover:border-cyan-300 transition-all shadow-md"
+          className="w-6 h-6 lg:w-8 lg:h-8 flex items-center justify-center bg-[#060d15]/90 text-cyan-300 border border-cyan-500/45 rounded-lg cursor-pointer hover:border-cyan-300 transition-all shadow-md"
           title="Ajustes del Sistema"
         >
-          <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300" />
+          <Settings className="w-3 h-3 lg:w-4 lg:h-4 text-cyan-300" />
         </button>
       </div>
 
-      <main className="gd-mobile-scroll-y lg:overflow-hidden flex-1 min-h-0 w-full relative flex flex-col items-stretch pr-10 lg:pr-0 pb-12 lg:pb-0">
+      <main className="gd-mobile-scroll-y lg:overflow-hidden flex-1 min-h-0 w-full relative flex flex-col items-stretch pr-11 lg:pr-0 pb-12 lg:pb-0">
         <AnimatePresence mode="wait">
           {activeTab === 'home' &&
             (activeWindow === 'home' ? (

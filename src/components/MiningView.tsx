@@ -899,7 +899,7 @@ export const MiningView: React.FC<MiningViewProps> = ({
         </div>
       )}
 
-      <div className="min-h-[48px] shrink-0 bg-[#050d16] border border-cyan-500/30 rounded px-3 py-1.5 flex items-center justify-between gap-2">
+      <div className="min-h-[38px] lg:min-h-[48px] shrink-0 bg-[#050d16] border border-cyan-500/30 rounded px-2 py-1 lg:px-3 lg:py-1.5 flex items-center justify-between gap-1.5 lg:gap-2">
         <div className="flex items-center gap-2 min-w-0">
           {onBack && (
             <button
@@ -1197,7 +1197,7 @@ export const MiningView: React.FC<MiningViewProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 min-h-[165px] bg-[#050d16] border border-cyan-500/30 rounded p-2.5 flex flex-col gap-2 overflow-hidden">
+          <div className="flex-1 min-h-0 bg-[#050d16] border border-cyan-500/30 rounded p-1.5 lg:p-2.5 flex flex-col gap-1.5 lg:gap-2 overflow-hidden">
             <div className="flex items-center justify-between text-[10.5px] font-black tracking-[0.14em] uppercase leading-none shrink-0">
               <span className="text-cyan-300">
                 ACTIVOS SELECCIONADOS PARA DESPLIEGUE (

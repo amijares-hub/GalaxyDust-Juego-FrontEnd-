@@ -367,7 +367,7 @@ export const ChatSystem: React.FC<ChatSystemProps> = ({
   ];
 
   return (
-    <div className="fixed bottom-4 left-4 z-[9999] font-sans select-none">
+    <div className="fixed bottom-2.5 left-2.5 lg:bottom-4 lg:left-4 z-[9999] font-sans select-none">
       {!isOpen && (
         <motion.button
           initial={{ scale: 0.85, opacity: 0 }}
@@ -377,9 +377,9 @@ export const ChatSystem: React.FC<ChatSystemProps> = ({
             setIsOpen(true);
             setUnreadCount(0);
           }}
-          className="relative p-3.5 bg-[#060d15]/95 hover:bg-[#091522] border-2 border-cyan-500/60 hover:border-cyan-400 text-cyan-300 rounded-full shadow-[0_0_22px_rgba(6,182,212,0.4)] transition-all cursor-pointer group backdrop-blur-md flex items-center justify-center hover:scale-105 active:scale-95"
+          className="relative p-2.5 lg:p-3.5 bg-[#060d15]/95 hover:bg-[#091522] border-2 border-cyan-500/60 hover:border-cyan-400 text-cyan-300 rounded-full shadow-[0_0_22px_rgba(6,182,212,0.4)] transition-all cursor-pointer group backdrop-blur-md flex items-center justify-center hover:scale-105 active:scale-95"
         >
-          <MessageSquare className="w-6 h-6 text-cyan-400 group-hover:scale-110 transition-transform" />
+          <MessageSquare className="w-4 h-4 lg:w-6 lg:h-6 text-cyan-400 group-hover:scale-110 transition-transform" />
           {unreadCount > 0 && (
             <span className="absolute -top-1.5 -right-1.5 bg-red-600 text-white font-mono text-[9px] font-black min-w-[20px] h-[20px] px-1 rounded-full flex items-center justify-center shadow-[0_0_10px_#ef4444] border-2 border-black animate-bounce">
               {unreadCount > 99 ? '99+' : unreadCount}

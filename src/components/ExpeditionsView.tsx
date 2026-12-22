@@ -2759,8 +2759,8 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
               </div>
             </>
           ) : (
-            <div className="h-full max-h-full flex flex-col gap-2 overflow-hidden flex-1 min-h-0">
-              <div className="shrink-0 bg-[#040b13]/95 border border-cyan-500/35 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="h-full max-h-full flex flex-col gap-1.5 lg:gap-2 overflow-hidden flex-1 min-h-0">
+              <div className="shrink-0 bg-[#040b13]/95 border border-cyan-500/35 rounded-lg px-2 py-1 lg:px-3 lg:py-2 flex flex-wrap items-center justify-between gap-1.5 lg:gap-2">
                 <div className="flex items-center gap-3 min-w-0">
                   <button
                     type="button"
@@ -2853,7 +2853,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                 </aside>
 
                 <div className="h-full min-h-0 flex flex-col gap-1.5 lg:gap-2 overflow-hidden">
-                  <div className="h-[54%] min-h-0 bg-[#040b13]/95 border border-cyan-500/30 rounded-lg p-1.5 lg:p-2.5 flex flex-col gap-1.5 lg:gap-2 overflow-hidden">
+                  <div className="h-[52%] lg:h-[54%] min-h-0 bg-[#040b13]/95 border border-cyan-500/30 rounded-lg p-1.5 lg:p-2.5 flex flex-col gap-1 lg:gap-2 overflow-hidden">
                     <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 border-b border-cyan-950 pb-1.5">
                       <span className="text-[10px] font-black tracking-[0.16em] text-cyan-200 uppercase">
                         DISPONIBLES: {currentLeftCategory.toUpperCase()} (
@@ -3008,7 +3008,7 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="h-[46%] min-h-[145px] bg-[#040b13]/95 border border-cyan-500/30 rounded-lg p-2.5 flex flex-col gap-1.5 overflow-hidden">
+                  <div className="h-[48%] lg:h-[46%] min-h-0 bg-[#040b13]/95 border border-cyan-500/30 rounded-lg p-1.5 lg:p-2.5 flex flex-col gap-1 lg:gap-1.5 overflow-hidden">
                     <div className="flex items-center justify-between text-[9px] font-black tracking-wider uppercase shrink-0">
                       <span className="text-cyan-200">
                         ACTIVOS SELECCIONADOS PARA DESPLIEGUE (

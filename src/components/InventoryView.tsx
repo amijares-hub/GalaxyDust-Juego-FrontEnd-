@@ -689,7 +689,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
   return (
     <div className="w-full h-full max-h-full font-mono text-left select-none text-white flex flex-col min-h-0 overflow-hidden p-1.5 sm:p-2.5 gap-2">
       <div className="flex flex-col lg:grid lg:grid-cols-12 gap-2 lg:gap-2.5 flex-1 min-h-0 items-stretch">
-        <aside className="lg:col-span-3 bg-[#050c14]/95 border border-cyan-500/30 rounded-lg p-1.5 lg:p-3 flex flex-row lg:flex-col items-center lg:items-stretch gap-2 lg:gap-2.5 shrink-0 max-h-[52px] lg:max-h-none">
+        <aside className="lg:col-span-3 bg-[#050c14]/95 border border-cyan-500/30 rounded-lg p-1 lg:p-3 flex flex-row lg:flex-col items-center lg:items-stretch gap-1.5 lg:gap-2.5 shrink-0 max-h-[42px] lg:max-h-none">
           <div className="hidden lg:flex items-center justify-between border-b border-cyan-500/20 pb-1.5">
             <span className="text-[9.5px] font-black tracking-[0.22em] text-cyan-300 uppercase">
               INVENTARIO
@@ -749,15 +749,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
           </nav>
         </aside>
 
-        <section className="lg:col-span-9 bg-[#050c14]/95 border border-cyan-500/30 rounded-lg p-2 lg:p-3 flex flex-col justify-between gap-2 lg:gap-2.5 flex-1 min-h-0 lg:min-h-[460px] overflow-y-auto lg:overflow-visible custom-scrollbar">
-          <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-cyan-500/20 pb-2">
+        <section className="lg:col-span-9 bg-[#050c14]/95 border border-cyan-500/30 rounded-lg p-1.5 lg:p-3 pb-11 lg:pb-3 flex flex-col justify-between gap-1.5 lg:gap-2.5 flex-1 min-h-0 lg:min-h-[460px] overflow-hidden">
+          <div className="shrink-0 flex flex-wrap items-center gap-1.5 lg:gap-2 border-b border-cyan-500/20 pb-1.5 lg:pb-2">
             <select
               value={rarityFilter}
               onChange={(e) => {
                 setRarityFilter(e.target.value as any);
                 setCurrentPage(1);
               }}
-              className="bg-[#04080e] border border-cyan-500/30 rounded px-2.5 py-1.5 text-[8px] font-bold text-zinc-200 uppercase outline-none focus:border-cyan-400 cursor-pointer"
+              className="bg-[#04080e] border border-cyan-500/30 rounded px-2 lg:px-2.5 py-1 lg:py-1.5 text-[8px] font-bold text-zinc-200 uppercase outline-none focus:border-cyan-400 cursor-pointer"
             >
               <option value="ALL">TODAS LAS CLASES</option>
               <option value="EXCLUSIVE">EXCLUSIVO</option>
@@ -770,7 +770,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
                 setSortOrStateFilter(e.target.value as any);
                 setCurrentPage(1);
               }}
-              className="bg-[#04080e] border border-cyan-500/30 rounded px-2.5 py-1.5 text-[8px] font-bold text-zinc-200 uppercase outline-none focus:border-cyan-400 cursor-pointer"
+              className="bg-[#04080e] border border-cyan-500/30 rounded px-2 lg:px-2.5 py-1 lg:py-1.5 text-[8px] font-bold text-zinc-200 uppercase outline-none focus:border-cyan-400 cursor-pointer"
             >
               <option value="ALL">TODOS LOS FILTROS</option>
               <option value="IN_USE">SOLO EN USO</option>
@@ -901,7 +901,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
                       playSfx(660);
                       setInspectedItem(item);
                     }}
-                    className={`group relative overflow-hidden bg-gradient-to-b from-[#091624] via-[#060f19] to-[#04080e] border rounded-xl p-2 flex flex-col justify-between min-h-[146px] cursor-pointer transition-shadow duration-200 ${
+                    className={`group relative overflow-hidden bg-gradient-to-b from-[#091624] via-[#060f19] to-[#04080e] border rounded-xl p-2 flex flex-col justify-between min-h-[152px] lg:min-h-[146px] cursor-pointer transition-shadow duration-200 ${
                       isSelected ? rStyle.selectedBorder : rStyle.border
                     } ${rStyle.shadow}`}
                   >
@@ -1047,7 +1047,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
             </div>
           )}
 
-          <div className="shrink-0 pt-2 border-t border-cyan-500/20 flex items-center justify-between gap-2 text-[8px] text-zinc-400 uppercase">
+          <div className="shrink-0 pt-1.5 lg:pt-2 border-t border-cyan-500/20 flex items-center justify-between gap-2 text-[8px] text-zinc-400 uppercase whitespace-nowrap">
             <span>
               MOSTRANDO {sortedItems.length === 0 ? 0 : startIdx + 1} -{' '}
               {Math.min(startIdx + PAGE_SIZE, sortedItems.length)} / {sortedItems.length}
