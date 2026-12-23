@@ -20,12 +20,12 @@ const isAndroidEnv = (): boolean =>
 // ─── Construcción dinámica de URLs (NUNCA hardcodeadas) ──────────────────────
 
 function buildApkUrl(version: string): string {
-  const v = (version || '1.1.5').trim();
+  const v = (version || '1.1.7').trim();
   return `https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v${v}/GalaxyDust_${v}.apk`;
 }
 
 function buildExeUrl(version: string): string {
-  const v = (version || '1.1.5').trim();
+  const v = (version || '1.1.7').trim();
   return `https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v${v}/GalaxyDust_${v}_x64-setup.exe`;
 }
 
@@ -43,7 +43,7 @@ type UpdateStatus =
 // ─── Componente principal ─────────────────────────────────────────────────────
 
 export const ForceUpdateModal: React.FC<ForceUpdateModalProps> = ({ latestVersion }) => {
-  const displayVersion = latestVersion || '1.1.5';
+  const displayVersion = latestVersion || '1.1.7';
   const [status, setStatus] = useState<UpdateStatus>('idle');
   const [progress, setProgress] = useState<number>(0);
   const [errorMsg, setErrorMsg] = useState<string>('');
