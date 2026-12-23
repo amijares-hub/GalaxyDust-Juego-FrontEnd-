@@ -5,21 +5,13 @@ import { isDevPreviewEnabled } from '../lib/devPreview';
 export const FLEET_LICENSE_SEED_ID = '7';
 
 function matchesFleetLicenseRow(row: any): boolean {
-  if (!row || row.is_active === false) return false;
-  if (row.quantity !== undefined && row.quantity !== null && Number(row.quantity) <= 0) {
-    return false;
-  }
-
-  const licIdStr = String(row.license_id ?? '').trim();
-  const seedObj = Array.isArray(row.seed_licenses) ? row.seed_licenses[0] : row.seed_licenses;
-  const seedIdStr = String(seedObj?.id ?? '').trim();
-
-  return licIdStr === FLEET_LICENSE_SEED_ID || seedIdStr === FLEET_LICENSE_SEED_ID;
+  if (!row) return false;
+  return String(row.license_id ?? '').trim() === FLEET_LICENSE_SEED_ID;
 }
 
 /**
- * Checks whether a user owns an active "LICENCIA DE FLOTA" (seed_licenses.id = 7).
- * Normalizes both `user_licenses.license_id` (text/int) and `seed_licenses.id` to string.
+ * Checks whether a user owns "LICENCIA DE FLOTA" (license_id::text = '7').
+ * Validates user_id + license_id::text === '7' without depending on quantity/is_active columns.
  */
 export async function hasFleetLicense(userId?: string | null): Promise<boolean> {
   if (!userId) return false;
@@ -28,7 +20,7 @@ export async function hasFleetLicense(userId?: string | null): Promise<boolean> 
   try {
     const { data, error } = await supabase
       .from('user_licenses')
-      .select('id, license_id, is_active, quantity, seed_licenses(id, name)')
+      .select('id, license_id')
       .eq('user_id', userId)
       .limit(100);
 
