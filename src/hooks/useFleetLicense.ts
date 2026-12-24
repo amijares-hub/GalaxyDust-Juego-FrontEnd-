@@ -9,13 +9,11 @@ function matchesFleetLicenseRow(row: any): boolean {
   return String(row.license_id ?? '').trim() === FLEET_LICENSE_SEED_ID;
 }
 
-/**
- * Checks whether a user owns "LICENCIA DE FLOTA" (license_id::text = '7').
- * Validates user_id + license_id::text === '7' without depending on quantity/is_active columns.
- */
-export async function hasFleetLicense(userId?: string | null): Promise<boolean> {
-  if (!userId) return false;
-  if (isDevPreviewEnabled()) return true;
+export async function getFleetLicenseStatus(
+  userId?: string | null
+): Promise<{ hasLicense: boolean; licenseCount: number }> {
+  if (!userId) return { hasLicense: false, licenseCount: 0 };
+  if (isDevPreviewEnabled()) return { hasLicense: true, licenseCount: 1 };
 
   try {
     const { data, error } = await supabase
@@ -25,45 +23,63 @@ export async function hasFleetLicense(userId?: string | null): Promise<boolean> 
       .limit(100);
 
     if (error || !Array.isArray(data)) {
-      return false;
+      return { hasLicense: false, licenseCount: 0 };
     }
 
-    return data.some(matchesFleetLicenseRow);
+    const matching = data.filter(matchesFleetLicenseRow);
+    return {
+      hasLicense: matching.length > 0,
+      licenseCount: matching.length,
+    };
   } catch {
-    return false;
+    return { hasLicense: false, licenseCount: 0 };
   }
+}
+
+/**
+ * Checks whether a user owns "LICENCIA DE FLOTA" (license_id::text = '7').
+ * Validates user_id + license_id::text === '7' without depending on quantity/is_active columns.
+ */
+export async function hasFleetLicense(userId?: string | null): Promise<boolean> {
+  const { hasLicense } = await getFleetLicenseStatus(userId);
+  return hasLicense;
 }
 
 export function useFleetLicense(userId?: string | null) {
   const [hasLicense, setHasLicense] = useState<boolean>(false);
+  const [licenseCount, setLicenseCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(false);
 
   const refresh = useCallback(async () => {
     if (!userId) {
       setHasLicense(false);
+      setLicenseCount(0);
       setLoading(false);
       return false;
     }
 
     setLoading(true);
-    const result = await hasFleetLicense(userId);
-    setHasLicense(result);
+    const status = await getFleetLicenseStatus(userId);
+    setHasLicense(status.hasLicense);
+    setLicenseCount(status.licenseCount);
     setLoading(false);
-    return result;
+    return status.hasLicense;
   }, [userId]);
 
   useEffect(() => {
     let active = true;
     if (!userId) {
       setHasLicense(false);
+      setLicenseCount(0);
       setLoading(false);
       return;
     }
 
     setLoading(true);
-    hasFleetLicense(userId).then((result) => {
+    getFleetLicenseStatus(userId).then((status) => {
       if (!active) return;
-      setHasLicense(result);
+      setHasLicense(status.hasLicense);
+      setLicenseCount(status.licenseCount);
       setLoading(false);
     });
 
@@ -72,5 +88,5 @@ export function useFleetLicense(userId?: string | null) {
     };
   }, [userId]);
 
-  return { hasLicense, loading, refresh };
+  return { hasLicense, licenseCount, loading, refresh };
 }

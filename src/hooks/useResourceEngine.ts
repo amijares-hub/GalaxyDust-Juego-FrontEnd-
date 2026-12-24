@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 
 export interface ResourcesState {
@@ -12,6 +12,8 @@ export interface ResourcesState {
 
 export function useResourceEngine(): ResourcesState {
   const [userId, setUserId] = useState<string | null>(null);
+  const inFlightRef = useRef<boolean>(false);
+  const fetchedUserIdRef = useRef<string | null>(null);
   const [resources, setResources] = useState<ResourcesState>({
     metal: 0,
     crystal: 0,
@@ -23,13 +25,17 @@ export function useResourceEngine(): ResourcesState {
 
   // Obtener el UUID real de Supabase Auth (UserProfile del AuthContext no expone `id`)
   useEffect(() => {
+    let active = true;
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setUserId(session?.user?.id ?? null);
+      if (active) setUserId(session?.user?.id ?? null);
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUserId(session?.user?.id ?? null);
+      if (active) setUserId(session?.user?.id ?? null);
     });
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -38,6 +44,8 @@ export function useResourceEngine(): ResourcesState {
     let isMounted = true;
 
     const fetchUserResources = async () => {
+      if (inFlightRef.current || fetchedUserIdRef.current === userId) return;
+      inFlightRef.current = true;
       try {
         const { data, error } = await supabase
           .from('user_profiles')
@@ -47,6 +55,7 @@ export function useResourceEngine(): ResourcesState {
 
         if (error) throw error;
 
+        fetchedUserIdRef.current = userId;
         if (data && isMounted) {
           setResources({
             metal: Number(data.metal || 0),
@@ -56,9 +65,14 @@ export function useResourceEngine(): ResourcesState {
             gdCoin: Number(data.gd_coin || 0),
             loading: false
           });
+        } else if (isMounted) {
+          setResources((prev) => ({ ...prev, loading: false }));
         }
       } catch (err) {
         console.error("Error al sincronizar recursos:", err);
+        if (isMounted) setResources((prev) => ({ ...prev, loading: false }));
+      } finally {
+        inFlightRef.current = false;
       }
     };
 

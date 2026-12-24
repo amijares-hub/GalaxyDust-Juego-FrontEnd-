@@ -89,6 +89,9 @@ export const FALLBACK_HOLOGRAM_SVG =
     </svg>`
   );
 
+const R2_NESTED_SEED_REGEX =
+  /^(https:\/\/pub-1bd09e3b60064904964a8775a482dc6d\.r2\.dev\/)(seed_(?:astrobots|badges|blueprints|consumables|defenses|licenses|structures|technologies|tools))\/(?!\2\/)(.+)$/i;
+
 export const resolveImageUrl = (rawUrl?: string): string => {
   if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.trim() === '') {
     return FALLBACK_HOLOGRAM_SVG;
@@ -109,15 +112,15 @@ export const resolveImageUrl = (rawUrl?: string): string => {
         `${CDN_BASE_URL}/`
       )
       .replace(/\?width=.*$/, '');
-    return clean;
+    return clean.replace(R2_NESTED_SEED_REGEX, '$1$2/$2/$3');
   }
 
   if (clean.startsWith('http://') || clean.startsWith('https://')) {
-    return clean;
+    return clean.replace(R2_NESTED_SEED_REGEX, '$1$2/$2/$3');
   }
 
   const stripped = clean.replace(/^\/+/, '').replace(/^galaxy-assets\//, '');
-  return `${CDN_BASE_URL}/${stripped}`;
+  return `${CDN_BASE_URL}/${stripped}`.replace(R2_NESTED_SEED_REGEX, '$1$2/$2/$3');
 };
 
 // Agrupa todos los activos repetidos en una sola tarjeta con su cantidad total (x2, x10, x450...)
@@ -704,7 +707,17 @@ export const useInventory = () => {
         const seed = l.seed_licenses || {};
         const licName = l.name || seed.name || `Licencia #${l.license_id || l.id}`;
         const realId = String(l.id);
-        const seedId = String(seed.id || l.license_id || licName);
+        const seedId = String(seed.id || l.license_id || licName).trim();
+        const rawLicenseImg = seed.image_url || seed.avatar_url || l.image_url;
+        const isInvalidSevenImg =
+          seedId === '7' &&
+          (!rawLicenseImg ||
+            /pub-xxxx\.r2\.dev|\/seed_licenses\/7\.(png|jpg|jpeg|webp)$/i.test(
+              String(rawLicenseImg)
+            ));
+        const avatarUrl = isInvalidSevenImg
+          ? 'https://pub-1bd09e3b60064904964a8775a482dc6d.r2.dev/seed_licenses/seed_licenses/33ade42a-17a7-4e53-8ced-0c7d70c597a9.webp'
+          : resolveImageUrl(rawLicenseImg);
 
         combinedItems.push({
           id: realId,
@@ -720,7 +733,7 @@ export const useInventory = () => {
           unlocked: true,
           favorite: Boolean(l.favorite),
           is_in_flight: checkIsInFlight(realId, seedId, licName),
-          avatar_url: resolveImageUrl(seed.image_url || l.image_url),
+          avatar_url: avatarUrl,
           description: seed.description || 'Permiso oficial de navegación e industrialización.'
         });
       });

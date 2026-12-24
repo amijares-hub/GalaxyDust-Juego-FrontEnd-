@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useMarketplace, type MarketListing } from '../hooks/useMarketplace';
-import { useInventory } from '../hooks/useInventory';
+import { useInventory, FALLBACK_HOLOGRAM_SVG } from '../hooks/useInventory';
 import { GalaxyFrame } from './CanView';
 
 export type { MarketListing } from '../hooks/useMarketplace';
@@ -58,6 +58,23 @@ type AssetCategory = 'ALL' | 'SHIPS' | 'TOOLS' | 'STRUCTURES' | 'TECH' | 'BLUEPR
 type RarityFilter = 'ALL' | 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
 type PriceSortOption = 'NONE' | 'LOW_TO_HIGH' | 'HIGH_TO_LOW';
 
+const isFleetLicenseSeven = (
+  category: string,
+  seedId?: string | number | null,
+  licenseId?: string | number | null,
+  title?: string | null
+): boolean => {
+  const catUpper = String(category || '').toUpperCase();
+  const isLicenseCat = catUpper.includes('LICEN');
+  const sId = String(seedId ?? '').trim();
+  const lId = String(licenseId ?? '').trim();
+  const nameUpper = String(title || '').toUpperCase();
+  return (
+    (isLicenseCat && (sId === '7' || lId === '7')) ||
+    nameUpper.includes('LICENCIA DE FLOTA')
+  );
+};
+
 interface MyInventoryItem {
   id: string;
   title: string;
@@ -67,6 +84,7 @@ interface MyInventoryItem {
   image_url: string;
   is_locked: boolean;
   is_in_flight: boolean;
+  is_non_tradeable?: boolean;
   amount?: number;
 }
 
@@ -176,8 +194,17 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           }
           const seed = targetId ? seedMap.get(targetId) : null;
           const realName = row.custom_name || seed?.ship_name || seed?.name || row.name || `${category} #${row.id}`;
+          const isNonTradeable = isFleetLicenseSeven(category, seed?.id, row.license_id ?? targetId, realName);
           const rawImg = seed?.image_url || seed?.avatar_url || seed?.avatar || row.image_url;
-          const finalImg = resolveImageUrl(rawImg);
+          const isInvalidSevenImg =
+            isNonTradeable &&
+            (!rawImg ||
+              /pub-xxxx\.r2\.dev|\/seed_licenses\/7\.(png|jpg|jpeg|webp)$/i.test(
+                String(rawImg)
+              ));
+          const finalImg = isInvalidSevenImg
+            ? 'https://pub-1bd09e3b60064904964a8775a482dc6d.r2.dev/seed_licenses/seed_licenses/33ade42a-17a7-4e53-8ced-0c7d70c597a9.webp'
+            : resolveImageUrl(rawImg);
           const rarity = normalizeRarity(seed?.rarity || row.rarity);
           const isListed = activeListingIds.has(String(row.id)) || (targetId ? activeListingIds.has(targetId) : false);
 
@@ -188,8 +215,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             rarity: rarity,
             description: seed?.description || row.description || `Activo estelar de la flota.`,
             image_url: finalImg,
-            is_locked: Boolean(row.is_in_flight) || isListed,
+            is_locked: Boolean(row.is_in_flight) || isListed || isNonTradeable,
             is_in_flight: Boolean(row.is_in_flight),
+            is_non_tradeable: isNonTradeable,
             amount: row.quantity || row.amount || 1
           };
         });
@@ -210,6 +238,15 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         const itemCat = normalizeCategory(item.category, item.type);
         const itemRarity = normalizeRarity(item.rarity);
         const isListed = activeListingIds.has(String(item.id));
+        const isNonTradeable = isFleetLicenseSeven(itemCat, item.seed_id, item.id, item.name);
+        const rawHookImg = item.avatar_url || item.image_url;
+
+        const isInvalidHookSevenImg =
+          isNonTradeable &&
+          (!rawHookImg ||
+            /pub-xxxx\.r2\.dev|\/seed_licenses\/7\.(png|jpg|jpeg|webp)$/i.test(
+              String(rawHookImg)
+            ));
 
         return {
           id: String(item.id),
@@ -217,9 +254,12 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           category: itemCat,
           rarity: itemRarity,
           description: item.description || `Activo estelar registrado en la flota.`,
-          image_url: resolveImageUrl(item.avatar_url || item.image_url),
-          is_locked: item.is_in_flight || isListed,
+          image_url: isInvalidHookSevenImg
+            ? 'https://pub-1bd09e3b60064904964a8775a482dc6d.r2.dev/seed_licenses/seed_licenses/33ade42a-17a7-4e53-8ced-0c7d70c597a9.webp'
+            : resolveImageUrl(rawHookImg),
+          is_locked: item.is_in_flight || isListed || isNonTradeable,
           is_in_flight: Boolean(item.is_in_flight),
+          is_non_tradeable: isNonTradeable,
           amount: item.quantity || 1
         };
       });
@@ -242,6 +282,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const handleConfirmPublish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedItemToList) return;
+    if (selectedItemToList.is_non_tradeable) {
+      triggerNotification?.('🔒 LA LICENCIA DE FLOTA (ID #7) NO ES COMERCIABLE NI TRANSFERIBLE');
+      return;
+    }
     if (sellPrice <= 0) {
       if (triggerNotification) triggerNotification("⚠️ INGRESA UN PRECIO VÁLIDO");
       return;
@@ -574,7 +618,15 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
                     <div className="flex items-start gap-3">
                       <div className="w-14 h-14 bg-black border border-cyan-950 rounded-lg p-1 shrink-0 flex items-center justify-center overflow-hidden">
-                        <img src={resolveImageUrl(item.image_url)} alt={item.title} className="w-full h-full object-contain brightness-90 group-hover:scale-110 transition-transform" />
+                        <img
+                          src={resolveImageUrl(item.image_url)}
+                          alt={item.title}
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = FALLBACK_HOLOGRAM_SVG;
+                          }}
+                          className="w-full h-full object-contain brightness-90 group-hover:scale-110 transition-transform"
+                        />
                       </div>
 
                       <div className="flex flex-col text-left flex-1">
@@ -640,7 +692,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                     }`}
                   >
                     <div className="flex justify-between items-center border-b border-cyan-950 pb-2">
-                      {item.is_in_flight ? (
+                      {item.is_non_tradeable ? (
+                        <span className="px-2 py-0.5 rounded text-[7px] font-black uppercase bg-amber-950/80 text-amber-300 border border-amber-700 flex items-center gap-1">
+                          <Lock className="w-3 h-3 text-amber-400" /> NO COMERCIABLE
+                        </span>
+                      ) : item.is_in_flight ? (
                         <span className="px-2 py-0.5 rounded text-[7px] font-black uppercase bg-red-950/80 text-red-400 border border-red-800 flex items-center gap-1" title={t('market.card.status_in_flight')}>
                           <Lock className="w-3 h-3 text-red-400" /> {t('market.card.status_in_flight')}
                         </span>
@@ -661,7 +717,15 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
                     <div className="flex items-start gap-3">
                       <div className="w-14 h-14 bg-black border border-cyan-950 rounded-lg p-1 shrink-0 flex items-center justify-center overflow-hidden">
-                        <img src={resolveImageUrl(item.image_url)} alt={item.title} className="w-full h-full object-contain brightness-90 group-hover:scale-110 transition-transform" />
+                        <img
+                          src={resolveImageUrl(item.image_url)}
+                          alt={item.title}
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = FALLBACK_HOLOGRAM_SVG;
+                          }}
+                          className="w-full h-full object-contain brightness-90 group-hover:scale-110 transition-transform"
+                        />
                       </div>
 
                       <div className="flex flex-col text-left flex-1">
@@ -672,7 +736,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
                     {item.is_locked ? (
                       <div className="bg-black/80 border border-zinc-800 p-2 rounded-lg text-center text-[8px] text-zinc-500 font-bold uppercase">
-                        {item.is_in_flight ? t('market.card.active_mission') : t('market.card.active_listing')}
+                        {item.is_non_tradeable
+                          ? 'NO COMERCIABLE • LICENCIA DE FLOTA (ID #7)'
+                          : item.is_in_flight
+                          ? t('market.card.active_mission')
+                          : t('market.card.active_listing')}
                       </div>
                     ) : (
                       <button
@@ -743,7 +811,15 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 </div>
 
                 <div className="p-3 bg-black/80 border border-cyan-950 rounded-xl flex items-center gap-3">
-                  <img src={resolveImageUrl(selectedItemToList.image_url)} alt={selectedItemToList.title} className="w-12 h-12 object-contain" />
+                  <img
+                    src={resolveImageUrl(selectedItemToList.image_url)}
+                    alt={selectedItemToList.title}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = FALLBACK_HOLOGRAM_SVG;
+                    }}
+                    className="w-12 h-12 object-contain"
+                  />
                   <div className="flex flex-col">
                     <span className="text-[10px] font-bold text-white uppercase">{selectedItemToList.title}</span>
                     <span className="text-[8px] text-cyan-400 uppercase">{t('market.modal.category_label')}: {selectedItemToList.category} | {t('market.modal.rarity_label')}: {selectedItemToList.rarity}</span>

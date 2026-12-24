@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { getCachedSkillCatalogs } from '../lib/gameCache';
 import { isDevPreviewEnabled } from '../lib/devPreview';
 
 // ============================================================================
@@ -877,54 +878,46 @@ export const miningService = {
           );
         };
 
-        const { data: regData, error: regErr } = await supabase
-          .from('matrix_skills_registry')
-          .select('id, skill_key, category, target_stat, modifier_value, description')
-          .limit(100);
+        const catalogs = await getCachedSkillCatalogs();
+        const regData = catalogs?.registry || [];
+        const seedData = catalogs?.seeds || [];
 
-        if (!regErr && Array.isArray(regData)) {
+        if (Array.isArray(regData) && regData.length > 0) {
           regData.forEach((r: any) => {
             const cat = String(r?.category || '');
-            const stat = String(r?.target_stat || '');
+            const stat = String(r?.target_stat || r?.effect_type || '');
             const desc = String(r?.description || '');
             if (isBlock2Relevant(cat, stat, desc)) {
               collected.push({
                 id: String(r.id),
-                key: String(r.skill_key || r.id),
+                key: String(r.skill_key || r.code || r.id),
                 category: cat,
                 target_stat: stat,
-                modifier_value: Number(r?.modifier_value ?? 0),
+                modifier_value: Number(r?.modifier_value ?? r?.effect_value ?? 0),
+                timing: extractTimingFromDescription(desc),
+                description: desc,
+              });
+            }
+          });
+        } else if (Array.isArray(seedData) && seedData.length > 0) {
+          seedData.forEach((s: any) => {
+            const cat = String(s?.category || '');
+            const stat = String(s?.effect_type || s?.name || '');
+            const desc = String(s?.description || '');
+            if (isBlock2Relevant(cat, stat, desc)) {
+              collected.push({
+                id: String(s.id),
+                key: String(s.code || s.name || s.id),
+                category: cat,
+                target_stat: stat,
+                modifier_value: Number(s?.effect_value ?? 0),
                 timing: extractTimingFromDescription(desc),
                 description: desc,
               });
             }
           });
         } else {
-          const { data: seedData, error: seedErr } = await supabase
-            .from('seed_skills')
-            .select('id, code, name, category, effect_type, effect_value, description')
-            .limit(100);
-
-          if (!seedErr && Array.isArray(seedData)) {
-            seedData.forEach((s: any) => {
-              const cat = String(s?.category || '');
-              const stat = String(s?.effect_type || s?.name || '');
-              const desc = String(s?.description || '');
-              if (isBlock2Relevant(cat, stat, desc)) {
-                collected.push({
-                  id: String(s.id),
-                  key: String(s.code || s.name || s.id),
-                  category: cat,
-                  target_stat: stat,
-                  modifier_value: Number(s?.effect_value ?? 0),
-                  timing: extractTimingFromDescription(desc),
-                  description: desc,
-                });
-              }
-            });
-          } else if (regErr && seedErr) {
-            block2SkillsUnavailable = true;
-          }
+          block2SkillsUnavailable = true;
         }
 
         block2SkillsCache = collected;

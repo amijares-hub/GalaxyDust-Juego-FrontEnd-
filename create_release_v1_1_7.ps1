@@ -1,4 +1,4 @@
-﻿# Script automatizado para validar binarios, sincronizar firma OTA en latest.json y publicar GitHub Release v1.1.7 (1_1_7)
+# Script automatizado para validar binarios, sincronizar firma OTA en latest.json y publicar GitHub Release v1.1.7 (1_1_7)
 $ErrorActionPreference = "Stop"
 
 $version = "1.1.7"

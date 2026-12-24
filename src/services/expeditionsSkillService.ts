@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { getCachedSkillCatalogs } from '../lib/gameCache';
 import { isDevPreviewEnabled } from '../lib/devPreview';
 import { Block2EconomyAndTravelTelemetry } from './miningService';
 
@@ -134,22 +135,19 @@ export const expeditionsSkillService = {
       return localBase;
     }
 
-    // 1. Consultar y cachear matrix_skills_registry (proyección explícita, sin SELECT *)
+    // 1. Consultar y cachear matrix_skills_registry desde getCachedSkillCatalogs (sin 400 por columnas)
     let regRows = registrySkillsCache || [];
     if (!registrySkillsCache && !registrySkillsUnavailable) {
       try {
-        const { data, error } = await supabase
-          .from('matrix_skills_registry')
-          .select('id, skill_key, category, target_stat, modifier_value, description')
-          .limit(100);
-
-        if (!error && Array.isArray(data)) {
+        const catalogs = await getCachedSkillCatalogs();
+        const data = catalogs?.registry || [];
+        if (Array.isArray(data) && data.length > 0) {
           regRows = data.map((r: any) => ({
             id: String(r.id),
-            skill_key: String(r.skill_key || ''),
+            skill_key: String(r.skill_key || r.code || ''),
             category: String(r.category || ''),
-            target_stat: String(r.target_stat || ''),
-            modifier_value: Number(r.modifier_value ?? 0),
+            target_stat: String(r.target_stat || r.effect_type || ''),
+            modifier_value: Number(r.modifier_value ?? r.effect_value ?? 0),
             description: String(r.description || ''),
           }));
           registrySkillsCache = regRows;

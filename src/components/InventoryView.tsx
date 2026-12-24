@@ -20,13 +20,11 @@ import {
   Rocket,
   Bot,
   Wrench,
-  Star,
-  Pencil,
-  Users,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAudioEngine } from '../hooks/useAudioEngine';
 import { useFleetLicense, hasFleetLicense } from '../hooks/useFleetLicense';
+import { FleetCardsBoard, FleetCardRecord, FleetAssetSlot } from './FleetCardsBoard';
 import { CachedImage } from './CachedImage';
 import { FALLBACK_HOLOGRAM_SVG, resolveImageUrl } from '../hooks/useInventory';
 import { normalizeStorageUrl } from '../lib/assetCache';
@@ -52,6 +50,8 @@ export type InventoryCategoryKey =
 export interface InventoryAssetRecord {
   id: string;
   rawId: string;
+  seedId?: string;
+  isTradeable?: boolean;
   sourceTable: string;
   category: Exclude<InventoryCategoryKey, 'ALL'>;
   name: string;
@@ -255,6 +255,10 @@ const parseSkillsList = (rawSkills: any): string[] => {
   return [String(rawSkills)];
 };
 
+const FLEET_LICENSE_IMAGE_URL =
+  'https://pub-1bd09e3b60064904964a8775a482dc6d.r2.dev/seed_licenses/seed_licenses/33ade42a-17a7-4e53-8ced-0c7d70c597a9.webp';
+const loggedDevLicenseUrls = new Set<string>();
+
 const safeAssetImage = (rawImg: any): string => {
   if (!rawImg || typeof rawImg !== 'string' || !rawImg.trim()) {
     return FALLBACK_HOLOGRAM_SVG;
@@ -330,17 +334,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
   const [fleetRows, setFleetRows] = useState<any[]>([]);
   const [busyAssetIds, setBusyAssetIds] = useState<Set<string>>(new Set());
   const [activeFlightByFleetId, setActiveFlightByFleetId] = useState<
-    Record<string, { returnAtMs: number | null }>
+    Record<string, { id: string; returnsAt: string | null; sectorName: string | null }>
   >({});
-  const [fleetStatusFilter, setFleetStatusFilter] = useState<
-    'ALL' | 'READY' | 'INCOMPLETE' | 'IN_FLIGHT'
-  >('ALL');
   const [favoriteFleetIds, setFavoriteFleetIds] = useState<Record<string, boolean>>({});
-  const [inspectedFleet, setInspectedFleet] = useState<any | null>(null);
-  const [fleetClockNow, setFleetClockNow] = useState<number>(() => Date.now());
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
-  const { hasLicense: hasFleetLicenseAccess, refresh: refreshFleetLicense } =
-    useFleetLicense(currentUserId);
+  const {
+    hasLicense: hasFleetLicenseAccess,
+    licenseCount: fleetLicenseCount,
+    refresh: refreshFleetLicense,
+  } = useFleetLicense(currentUserId);
 
   const [isCreateFleetOpen, setIsCreateFleetOpen] = useState<boolean>(false);
   const [fleetNameInput, setFleetNameInput] = useState<string>('');
@@ -440,7 +442,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
       ]);
 
       const inFlightSet = new Set<string>();
-      const flightFleetMap: Record<string, { returnAtMs: number | null }> = {};
+      const flightFleetMap: Record<
+        string,
+        { id: string; returnsAt: string | null; sectorName: string | null }
+      > = {};
       (activeExpRes.data || []).forEach((exp: any) => {
         const rawEnd =
           exp?.end_time ??
@@ -448,11 +453,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
           exp?.estimated_return_at ??
           exp?.return_time ??
           null;
-        const parsedMs = rawEnd ? new Date(rawEnd).getTime() : NaN;
-        const returnAtMs = Number.isFinite(parsedMs) ? parsedMs : null;
 
         if (exp?.fleet_id) {
-          flightFleetMap[String(exp.fleet_id).trim()] = { returnAtMs };
+          flightFleetMap[String(exp.fleet_id).trim()] = {
+            id: String(exp.id || exp.fleet_id),
+            returnsAt: rawEnd ? String(rawEnd) : null,
+            sectorName: exp?.sector_name ? String(exp.sector_name) : null,
+          };
         }
         if (exp?.ship_id) inFlightSet.add(String(exp.ship_id).trim());
         if (exp?.tool_id) inFlightSet.add(String(exp.tool_id).trim());
@@ -542,13 +549,41 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
             }
 
             const rawImg =
-              row.image_url ||
-              row.avatar_url ||
-              row.image ||
               seed.image_url ||
               seed.avatar_url ||
-              seed.image;
-            const resolvedImg = safeAssetImage(rawImg);
+              seed.image ||
+              row.image_url ||
+              row.avatar_url ||
+              row.image;
+            const isFleetLicenseItem =
+              src.category === 'LICENSES' &&
+              (String(row.license_id ?? '').trim() === '7' ||
+                String(seed.id ?? '').trim() === '7' ||
+                String(fkVal ?? '').trim() === '7');
+            const isInvalidSevenImg =
+              isFleetLicenseItem &&
+              (!rawImg ||
+                /pub-xxxx\.r2\.dev|\/seed_licenses\/7\.(png|jpg|jpeg|webp)$/i.test(
+                  String(rawImg)
+                ));
+            const resolvedImg = isInvalidSevenImg
+              ? FLEET_LICENSE_IMAGE_URL
+              : safeAssetImage(rawImg);
+
+            if (import.meta.env.DEV && src.userTable === 'user_licenses') {
+              const logKey = `${String(fkVal || row.license_id || row.id)}::${resolvedImg}`;
+              if (!loggedDevLicenseUrls.has(logKey)) {
+                loggedDevLicenseUrls.add(logKey);
+                console.debug('[INVENTORY_VIEW][LICENSE_IMG]', {
+                  id: row.id,
+                  license_id: row.license_id,
+                  fkVal,
+                  name: realName,
+                  rawImg,
+                  resolvedImg,
+                });
+              }
+            }
 
             const rar = normalizeRarity(row.rarity || seed.rarity);
             const qty = Math.max(1, toNum(row.quantity, row.count, row.amount, 1));
@@ -620,6 +655,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
             list.push({
               id: `${src.userTable}-${String(row.id ?? idx)}`,
               rawId: String(row.id ?? idx),
+              seedId: fkVal || (seed.id !== undefined ? String(seed.id) : undefined),
+              isTradeable: isFleetLicenseItem ? false : seed.is_tradeable !== false,
               sourceTable: src.userTable,
               category: src.category,
               name: String(realName).toUpperCase(),
@@ -818,26 +855,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
     };
   }, [items, fleetSelectedIds]);
 
-  useEffect(() => {
-    if (selectedCategory !== 'FLEETS' || Object.keys(activeFlightByFleetId).length === 0) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setFleetClockNow(Date.now());
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [selectedCategory, activeFlightByFleetId]);
-
-  const formatCountdown = (returnAtMs: number | null): string => {
-    if (!returnAtMs) return 'EN CURSO';
-    const diffSec = Math.max(0, Math.floor((returnAtMs - fleetClockNow) / 1000));
-    const hrs = Math.floor(diffSec / 3600);
-    const mins = Math.floor((diffSec % 3600) / 60);
-    const secs = diffSec % 60;
-    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  };
-
-  const fleetCards = useMemo(() => {
+  const fleetBoardRecords = useMemo<FleetCardRecord[]>(() => {
     const itemByRawId = new Map<string, InventoryAssetRecord>();
     const itemByName = new Map<string, InventoryAssetRecord>();
     items.forEach((it) => {
@@ -850,139 +868,92 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
       const hay = `${name} ${skills.join(' ')} ${desc}`.toLowerCase();
       return /miner|mineria|minería|mining|metal|cristal|crystal|drill|extract/i.test(hay);
     };
+    const mapRarity = (rk?: string): 'c' | 'p' | 'g' => {
+      if (rk === 'EXCLUSIVE' || rk === 'EPIC') return 'g';
+      if (rk === 'RARE') return 'p';
+      return 'c';
+    };
 
-    return fleetRows.map((fleet: any) => {
-      const fleetId = String(fleet?.id ?? '');
-      const meta = fleet?.metadata || fleet?.raw_data || {};
+    const q = searchQuery.trim().toLowerCase();
 
-      const rawShips = normalizeArray(fleet?.ships ?? meta?.ships);
-      const rawAstrobots = normalizeArray(fleet?.astrobots ?? meta?.astrobots);
-      const rawTools = normalizeArray(fleet?.tools ?? meta?.tools);
-      const rawConsumables = normalizeArray(fleet?.consumables ?? meta?.consumables);
+    return fleetRows
+      .filter((f: any) => !q || String(f?.name || '').toLowerCase().includes(q))
+      .map((fleet: any) => {
+        const fleetId = String(fleet?.id ?? '');
+        const meta = fleet?.metadata || fleet?.raw_data || {};
 
-      const resolveSlot = (
-        entry: any,
-        slotKind: 'NAVE' | 'ASTRO' | 'TOOL' | 'CONSUM.'
-      ) => {
-        const entryRawId = String(entry?.rawId ?? entry?.id ?? entry ?? '').trim();
-        const entryName = String(entry?.name ?? '').trim();
-        const inv =
-          (entryRawId && itemByRawId.get(entryRawId)) ||
-          (entryName && itemByName.get(entryName.toLowerCase())) ||
-          null;
+        const rawShips = normalizeArray(fleet?.ships ?? meta?.ships);
+        const rawAstrobots = normalizeArray(fleet?.astrobots ?? meta?.astrobots);
+        const rawTools = normalizeArray(fleet?.tools ?? meta?.tools);
+        const rawConsumables = normalizeArray(fleet?.consumables ?? meta?.consumables);
 
-        const name = inv?.name || (entryName ? entryName.toUpperCase() : slotKind);
-        const level = inv?.level || Math.max(1, toNum(entry?.level, entry?.current_level, 1));
-        const imageUrl =
-          inv?.imageUrl ||
-          resolveImageUrl(entry?.image_url || entry?.avatar_url) ||
-          FALLBACK_HOLOGRAM_SVG;
-        const power = inv ? toNum(inv.power) : toNum(entry?.power, entry?.power_score);
-        const speed = inv ? toNum(inv.speed) : toNum(entry?.speed);
-        const cargo = inv ? toNum(inv.cargo) : toNum(entry?.cargo, entry?.cargo_capacity);
-        const skills = inv?.skills || parseSkillsList(entry?.skills);
-        const desc = inv?.description || String(entry?.description || '');
-        const rarityClass = inv?.rarityClass || 'STANDARD';
-        const isMiningTool =
-          slotKind === 'TOOL' && isMiningToolAsset(name, skills, desc);
+        const resolveAsset = (
+          entry: any,
+          type: FleetAssetSlot['type'],
+          idx: number
+        ): FleetAssetSlot => {
+          const entryRawId = String(entry?.rawId ?? entry?.id ?? entry ?? '').trim();
+          const entryName = String(entry?.name ?? '').trim();
+          const inv =
+            (entryRawId && itemByRawId.get(entryRawId)) ||
+            (entryName && itemByName.get(entryName.toLowerCase())) ||
+            null;
+
+          const name = inv?.name || (entryName ? entryName.toUpperCase() : type.toUpperCase());
+          const level = inv?.level || Math.max(1, toNum(entry?.level, entry?.current_level, 1));
+          const imageUrl =
+            inv?.imageUrl ||
+            resolveImageUrl(entry?.image_url || entry?.avatar_url) ||
+            FALLBACK_HOLOGRAM_SVG;
+          const power = inv ? toNum(inv.power) : toNum(entry?.power, entry?.power_score);
+          const speed = inv ? toNum(inv.speed) : toNum(entry?.speed);
+          const cargo = inv ? toNum(inv.cargo) : toNum(entry?.cargo, entry?.cargo_capacity);
+          const skills = inv?.skills || parseSkillsList(entry?.skills);
+          const desc = inv?.description || String(entry?.description || '');
+          const isMining = type === 'tool' && isMiningToolAsset(name, skills, desc);
+
+          return {
+            id: inv?.rawId || entryRawId || `${fleetId}-${type}-${idx}`,
+            name,
+            type,
+            rarity: mapRarity(inv?.rarityClass),
+            level,
+            power,
+            speed,
+            cargo,
+            isMining,
+            imageUrl,
+          };
+        };
+
+        const assets: FleetAssetSlot[] = [
+          ...rawShips.map((s, i) => resolveAsset(s, 'ship', i)),
+          ...rawAstrobots.map((a, i) => resolveAsset(a, 'astro', i)),
+          ...rawTools.map((t, i) => resolveAsset(t, 'tool', i)),
+          ...rawConsumables.map((c, i) => resolveAsset(c, 'cons', i)),
+        ];
+
+        const flightInfo = activeFlightByFleetId[fleetId];
+        const anyMemberBusy = assets.some((a) => a.id && busyAssetIds.has(a.id));
 
         return {
-          rawId: inv?.rawId || entryRawId,
-          slotKind,
-          name,
-          level,
-          imageUrl,
-          power,
-          speed,
-          cargo,
-          rarityClass,
-          isMiningTool,
+          id: fleetId,
+          name: String(fleet?.name || 'FLOTA PREARMADA').toUpperCase(),
+          totalPowerScore: toNum(fleet?.total_power_score),
+          favorite: Boolean(favoriteFleetIds[fleetId]),
+          slotsCapacity: Number(fleet?.slots_capacity || 8),
+          assets,
+          activeExpedition: flightInfo
+            ? flightInfo
+            : anyMemberBusy
+            ? { id: `${fleetId}-busy`, returnsAt: null, sectorName: null }
+            : null,
         };
-      };
+      });
+  }, [fleetRows, items, activeFlightByFleetId, busyAssetIds, favoriteFleetIds, searchQuery]);
 
-      const shipSlots = rawShips.map((s) => resolveSlot(s, 'NAVE'));
-      const astroSlots = rawAstrobots.map((a) => resolveSlot(a, 'ASTRO'));
-      const toolSlots = rawTools.map((t) => resolveSlot(t, 'TOOL'));
-      const consSlots = rawConsumables.map((c) => resolveSlot(c, 'CONSUM.'));
-      const allSlots = [...shipSlots, ...astroSlots, ...toolSlots, ...consSlots];
-
-      const flightInfo = activeFlightByFleetId[fleetId];
-      const anyMemberBusy = allSlots.some((s) => s.rawId && busyAssetIds.has(s.rawId));
-      const isInFlight = Boolean(flightInfo) || anyMemberBusy;
-      const hasMinShip = shipSlots.length >= 1;
-      const hasMiningTool = toolSlots.some((t) => t.isMiningTool);
-      const status: 'IN_FLIGHT' | 'READY' | 'INCOMPLETE' = isInFlight
-        ? 'IN_FLIGHT'
-        : hasMinShip && hasMiningTool
-        ? 'READY'
-        : 'INCOMPLETE';
-
-      const computedPower = allSlots.reduce((acc, s) => acc + s.power, 0);
-      const power = toNum(fleet?.total_power_score) || computedPower;
-      const positiveSpeeds = (shipSlots.length > 0 ? shipSlots : allSlots)
-        .map((s) => s.speed)
-        .filter((sp) => sp > 0);
-      const speed =
-        positiveSpeeds.length > 0
-          ? Math.min(...positiveSpeeds)
-          : toNum(fleet?.speed, meta?.speed);
-      const cargo =
-        allSlots.reduce((acc, s) => acc + s.cargo, 0) ||
-        toNum(fleet?.total_cargo, meta?.cargo);
-
-      return {
-        id: fleetId,
-        raw: fleet,
-        name: String(fleet?.name || 'FLOTA PREARMADA').toUpperCase(),
-        isFavorite: Boolean(favoriteFleetIds[fleetId]),
-        status,
-        returnAtMs: flightInfo?.returnAtMs ?? null,
-        counts: {
-          ships: shipSlots.length,
-          astrobots: astroSlots.length,
-          tools: toolSlots.length,
-          consumables: consSlots.length,
-        },
-        slots: allSlots.slice(0, 8),
-        allSlots,
-        power,
-        speed,
-        cargo,
-        hasMinShip,
-        hasMiningTool,
-      };
-    });
-  }, [fleetRows, items, activeFlightByFleetId, busyAssetIds, favoriteFleetIds]);
-
-  const fleetStatusCounts = useMemo(() => {
-    let ready = 0;
-    let incomplete = 0;
-    let inFlight = 0;
-    fleetCards.forEach((f) => {
-      if (f.status === 'IN_FLIGHT') inFlight += 1;
-      else if (f.status === 'READY') ready += 1;
-      else incomplete += 1;
-    });
-    return {
-      ALL: fleetCards.length,
-      READY: ready,
-      INCOMPLETE: incomplete,
-      IN_FLIGHT: inFlight,
-    };
-  }, [fleetCards]);
-
-  const filteredFleets = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return fleetCards.filter((f) => {
-      if (fleetStatusFilter !== 'ALL' && f.status !== fleetStatusFilter) return false;
-      if (q && !f.name.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [fleetCards, fleetStatusFilter, searchQuery]);
-
-  const toggleFleetFavorite = async (fleetId: string) => {
+  const toggleFleetFavorite = async (fleetId: string, nextVal: boolean) => {
     playSfx(660);
-    const nextVal = !favoriteFleetIds[fleetId];
     setFavoriteFleetIds((prev) => ({ ...prev, [fleetId]: nextVal }));
     try {
       await supabase.from('fleets').update({ favorite: nextVal }).eq('id', fleetId);
@@ -1285,396 +1256,37 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
               SINCRONIZANDO INVENTARIO...
             </div>
           ) : selectedCategory === 'FLEETS' ? (
-            <div className="flex-1 flex flex-col gap-2.5 overflow-hidden min-h-0">
-              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(
-                    [
-                      { key: 'ALL', label: 'TODAS', count: fleetStatusCounts.ALL },
-                      { key: 'READY', label: 'LISTAS', count: fleetStatusCounts.READY },
-                      {
-                        key: 'INCOMPLETE',
-                        label: 'INCOMPLETAS',
-                        count: fleetStatusCounts.INCOMPLETE,
-                      },
-                      {
-                        key: 'IN_FLIGHT',
-                        label: 'EN VUELO',
-                        count: fleetStatusCounts.IN_FLIGHT,
-                      },
-                    ] as const
-                  ).map((fTab) => {
-                    const active = fleetStatusFilter === fTab.key;
-                    return (
-                      <button
-                        key={fTab.key}
-                        type="button"
-                        onClick={() => {
-                          playSfx(660);
-                          setFleetStatusFilter(fTab.key);
-                        }}
-                        className={`px-2.5 py-1 rounded border text-[8.5px] font-black uppercase tracking-wider cursor-pointer transition-colors flex items-center gap-1.5 ${
-                          active
-                            ? 'bg-[#082230] border-cyan-400 text-emerald-300 shadow-[0_0_10px_rgba(34,211,238,0.2)]'
-                            : 'bg-[#040a11] border-cyan-900/60 text-zinc-400 hover:text-white hover:border-cyan-700'
-                        }`}
-                      >
-                        <span>{fTab.label}</span>
-                        <span className={active ? 'text-cyan-300' : 'text-zinc-500'}>
-                          {fTab.count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {hasFleetLicenseAccess ? (
-                  <button
-                    type="button"
-                    onClick={handleOpenCreateFleetModal}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-emerald-500 text-[#04080e] text-[8.5px] font-black uppercase tracking-wider cursor-pointer hover:brightness-110 transition-all"
-                  >
-                    <Plus className="w-3.5 h-3.5 stroke-[3]" />
-                    + CREAR FLOTA
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleOpenCreateFleetModal}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/60 text-amber-200 text-[8.5px] font-black uppercase tracking-wider cursor-pointer hover:bg-amber-500/30 transition-all"
-                  >
-                    <Lock className="w-3.5 h-3.5 text-amber-300" />
-                    OBTENER LICENCIA DE FLOTA (ID #7)
-                  </button>
-                )}
-              </div>
-
-              {!hasFleetLicenseAccess && (
-                <div className="shrink-0 bg-amber-950/35 border border-amber-500/40 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-[8.5px] font-bold text-amber-200 uppercase">
-                    <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    <span>
-                      CREACIÓN BLOQUEADA: NECESITAS UNA LICENCIA DE FLOTA (ID #7) EN TU INVENTARIO.
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playSfx(660);
-                      notifyRef.current?.(
-                        '🛒 OBTÉN LA LICENCIA DE FLOTA (ID #7) EN EL MARKETPLACE O SECCIÓN DE CANJE.'
-                      );
-                    }}
-                    className="px-2.5 py-1 rounded bg-amber-500/25 border border-amber-400/60 text-amber-100 text-[8px] font-black uppercase cursor-pointer hover:bg-amber-500/35"
-                  >
-                    OBTENER LICENCIA DE FLOTA
-                  </button>
-                </div>
-              )}
-
-              {filteredFleets.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-[#04080e]/70 border border-cyan-500/20 rounded-lg p-6 text-center">
-                  <div className="text-[9.5px] text-zinc-400 uppercase tracking-widest">
-                    NO HAY FLOTAS PREARMADAS REGISTRADAS EN ESTA CATEGORÍA
-                  </div>
-                  {hasFleetLicenseAccess ? (
-                    <button
-                      type="button"
-                      onClick={handleOpenCreateFleetModal}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-cyan-500 to-emerald-500 text-[#04080e] text-[9px] font-black uppercase tracking-wider cursor-pointer hover:brightness-110 transition-all shadow-[0_0_18px_rgba(34,211,238,0.28)]"
-                    >
-                      <Plus className="w-4 h-4 stroke-[3]" />
-                      + CREAR FLOTA
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleOpenCreateFleetModal}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500/20 border border-amber-400/60 text-amber-200 text-[9px] font-black uppercase tracking-wider cursor-pointer hover:bg-amber-500/30 transition-all"
-                    >
-                      <Lock className="w-3.5 h-3.5 text-amber-300" />
-                      REQUIERE LICENCIA DE FLOTA (ID #7)
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 content-start overflow-y-auto p-1 custom-scrollbar">
-                  {filteredFleets.map((fleet) => {
-                    const cardBorder =
-                      fleet.status === 'READY'
-                        ? 'border-emerald-400/70 shadow-[0_0_20px_rgba(16,185,129,0.12)]'
-                        : fleet.status === 'IN_FLIGHT'
-                        ? 'border-sky-400/75 shadow-[0_0_20px_rgba(56,189,248,0.14)]'
-                        : 'border-amber-500/45';
-
-                    const badgeStyle =
-                      fleet.status === 'READY'
-                        ? 'bg-emerald-950/70 border-emerald-400/60 text-emerald-300'
-                        : fleet.status === 'IN_FLIGHT'
-                        ? 'bg-sky-950/70 border-sky-400/60 text-sky-300'
-                        : 'bg-amber-950/70 border-amber-400/50 text-amber-300';
-
-                    const badgeDot =
-                      fleet.status === 'READY'
-                        ? 'bg-emerald-400'
-                        : fleet.status === 'IN_FLIGHT'
-                        ? 'bg-sky-400'
-                        : 'bg-amber-400';
-
-                    const badgeText =
-                      fleet.status === 'READY'
-                        ? 'LISTA'
-                        : fleet.status === 'IN_FLIGHT'
-                        ? 'EN VUELO'
-                        : 'INCOMPLETA';
-
-                    return (
-                      <div
-                        key={fleet.id}
-                        className={`bg-gradient-to-b from-[#07131e] via-[#050d15] to-[#03070c] border rounded-xl p-2.5 flex flex-col gap-2 ${cardBorder}`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <h4 className="text-[11px] font-black text-white uppercase tracking-wide truncate">
-                            {fleet.name}
-                          </h4>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span
-                              className={`px-2 py-0.5 rounded border text-[7.5px] font-black uppercase flex items-center gap-1 ${badgeStyle}`}
-                            >
-                              <span className={`w-1.5 h-1.5 rounded-full ${badgeDot}`} />
-                              {badgeText}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => toggleFleetFavorite(fleet.id)}
-                              className={`p-1 rounded border cursor-pointer transition-colors ${
-                                fleet.isFavorite
-                                  ? 'bg-amber-500/20 border-amber-400/60 text-amber-300'
-                                  : 'bg-[#040a11] border-cyan-900/60 text-zinc-500 hover:text-amber-300'
-                              }`}
-                              title="Marcar flota favorita"
-                            >
-                              <Star
-                                className={`w-3 h-3 ${fleet.isFavorite ? 'fill-amber-300' : ''}`}
-                              />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap gap-1">
-                          <span className="px-1.5 py-0.5 rounded bg-[#07131e] border border-cyan-900/70 text-[7.5px] text-zinc-300 font-bold uppercase flex items-center gap-1">
-                            <Rocket className="w-2.5 h-2.5 text-cyan-400" />
-                            NAVES <strong className="text-white">{fleet.counts.ships}</strong>
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-[#07131e] border border-cyan-900/70 text-[7.5px] text-zinc-300 font-bold uppercase flex items-center gap-1">
-                            <Users className="w-2.5 h-2.5 text-purple-300" />
-                            ASTRONAUTAS{' '}
-                            <strong className="text-white">{fleet.counts.astrobots}</strong>
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-[#07131e] border border-cyan-900/70 text-[7.5px] text-zinc-300 font-bold uppercase flex items-center gap-1">
-                            <Wrench className="w-2.5 h-2.5 text-amber-300" />
-                            TOOLS <strong className="text-white">{fleet.counts.tools}</strong>
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-[#07131e] border border-cyan-900/70 text-[7.5px] text-zinc-300 font-bold uppercase flex items-center gap-1">
-                            <Package className="w-2.5 h-2.5 text-emerald-300" />
-                            CONSUMIBLES{' '}
-                            <strong className="text-white">{fleet.counts.consumables}</strong>
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-4 gap-1.5">
-                          {Array.from({ length: 8 }).map((_, slotIdx) => {
-                            const slot = fleet.slots[slotIdx];
-                            if (!slot) {
-                              return (
-                                <div
-                                  key={`${fleet.id}-empty-${slotIdx}`}
-                                  className="h-[74px] rounded border border-dashed border-cyan-950/90 bg-[#03080e]/60 flex flex-col items-center justify-center text-[7px] text-zinc-600 uppercase font-bold"
-                                >
-                                  <span className="text-[10px] leading-none mb-0.5">+</span>
-                                  <span>LIBRE</span>
-                                </div>
-                              );
-                            }
-
-                            const slotBadgeClass =
-                              slot.slotKind === 'NAVE'
-                                ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50'
-                                : slot.slotKind === 'ASTRO'
-                                ? 'bg-purple-500/25 text-purple-200 border-purple-400/50'
-                                : slot.slotKind === 'TOOL'
-                                ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50'
-                                : 'bg-teal-500/25 text-teal-200 border-teal-400/50';
-
-                            const slotBorderClass =
-                              slot.rarityClass === 'EXCLUSIVE'
-                                ? 'border-amber-400/65 bg-[#121007]'
-                                : slot.slotKind === 'ASTRO'
-                                ? 'border-purple-400/45 bg-[#0c0a18]'
-                                : 'border-cyan-400/45 bg-[#05121d]';
-
-                            return (
-                              <div
-                                key={`${fleet.id}-slot-${slotIdx}`}
-                                className={`relative h-[74px] rounded border p-1 flex flex-col justify-between overflow-hidden ${slotBorderClass}`}
-                              >
-                                <div className="flex items-center justify-between gap-0.5 text-[6.5px] font-black uppercase">
-                                  <span className={`px-1 rounded border ${slotBadgeClass}`}>
-                                    {slot.slotKind}
-                                  </span>
-                                  <span className="text-zinc-300">Nv.{slot.level}</span>
-                                </div>
-
-                                <div className="flex-1 min-h-0 flex items-center justify-center relative">
-                                  <CachedImage
-                                    src={slot.imageUrl}
-                                    fallbackSrc={FALLBACK_HOLOGRAM_SVG}
-                                    alt={slot.name}
-                                    className="max-h-7 max-w-full object-contain"
-                                  />
-                                  {slot.isMiningTool && (
-                                    <span className="absolute bottom-0 right-0 px-1 py-0.2 rounded bg-amber-500/90 text-[#04080e] text-[5.5px] font-black uppercase leading-tight">
-                                      MINERÍA
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div className="text-[6.5px] font-bold text-white uppercase truncate text-center border-t border-white/10 pt-0.5">
-                                  {slot.name}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-1.5">
-                          <div className="bg-[#040a12] border border-cyan-950 rounded px-2 py-1">
-                            <div className="text-[6.5px] text-zinc-400 uppercase font-bold">
-                              POTENCIA
-                            </div>
-                            <div className="text-[11px] font-black text-rose-400">
-                              {fleet.power.toLocaleString()}
-                            </div>
-                          </div>
-                          <div className="bg-[#040a12] border border-cyan-950 rounded px-2 py-1">
-                            <div className="text-[6.5px] text-zinc-400 uppercase font-bold">
-                              VELOCIDAD
-                            </div>
-                            <div className="text-[11px] font-black text-cyan-300">
-                              {fleet.speed.toLocaleString()}
-                            </div>
-                          </div>
-                          <div className="bg-[#040a12] border border-cyan-950 rounded px-2 py-1">
-                            <div className="text-[6.5px] text-zinc-400 uppercase font-bold">
-                              CARGA
-                            </div>
-                            <div className="text-[11px] font-black text-amber-300">
-                              {fleet.cargo.toLocaleString()}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="space-y-0.5 text-[7.5px] font-bold uppercase">
-                          <div
-                            className={`flex items-center gap-1 ${
-                              fleet.hasMinShip ? 'text-emerald-300' : 'text-amber-300'
-                            }`}
-                          >
-                            {fleet.hasMinShip ? (
-                              <Check className="w-3 h-3 stroke-[3]" />
-                            ) : (
-                              <X className="w-3 h-3 stroke-[3]" />
-                            )}
-                            <span>MÍNIMO 1 NAVE</span>
-                          </div>
-                          <div
-                            className={`flex items-center gap-1 ${
-                              fleet.hasMiningTool ? 'text-emerald-300' : 'text-amber-300'
-                            }`}
-                          >
-                            {fleet.hasMiningTool ? (
-                              <Check className="w-3 h-3 stroke-[3]" />
-                            ) : (
-                              <X className="w-3 h-3 stroke-[3]" />
-                            )}
-                            <span>
-                              {fleet.hasMiningTool
-                                ? 'TOOL DE MINERÍA EQUIPADA'
-                                : 'FALTA UNA TOOL DE MINERÍA'}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="pt-1 border-t border-cyan-950/70 flex items-center justify-between gap-1.5">
-                          {fleet.status === 'IN_FLIGHT' ? (
-                            <>
-                              <div className="text-[8px] font-bold text-zinc-400 uppercase truncate">
-                                REGRESA EN{' '}
-                                <span className="text-sky-300 font-black">
-                                  {formatCountdown(fleet.returnAtMs)}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playSfx(660);
-                                  setInspectedFleet(fleet);
-                                }}
-                                className="px-2.5 py-1.5 rounded bg-[#071926] border border-emerald-400/50 text-emerald-200 hover:bg-[#0b273a] text-[8px] font-black uppercase cursor-pointer shrink-0"
-                              >
-                                VER ASSETS
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                disabled={fleet.status !== 'READY'}
-                                onClick={() => {
-                                  if (fleet.status !== 'READY') return;
-                                  playSfx(880);
-                                  notifyRef.current?.(
-                                    `🚀 FLOTA "${fleet.name}" LISTA PARA DESPACHO EN EXPEDICIONES.`
-                                  );
-                                }}
-                                className={`flex-1 py-1.5 px-2.5 rounded text-[8.5px] font-black uppercase tracking-wider transition-all ${
-                                  fleet.status === 'READY'
-                                    ? 'bg-gradient-to-r from-cyan-400 to-sky-400 text-[#04080e] cursor-pointer hover:brightness-110 shadow-[0_0_14px_rgba(34,211,238,0.28)]'
-                                    : 'bg-zinc-800/80 text-zinc-500 border border-zinc-700/60 cursor-not-allowed'
-                                }`}
-                              >
-                                ENVIAR A EXPEDICIÓN
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playSfx(660);
-                                  setInspectedFleet(fleet);
-                                }}
-                                className="p-1.5 rounded bg-[#040a12] border border-cyan-900/70 text-zinc-300 hover:text-cyan-200 hover:border-cyan-500/60 cursor-pointer"
-                                title="Ver assets de la flota"
-                              >
-                                <LayoutGrid className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playSfx(660);
-                                  setInspectedFleet(fleet);
-                                }}
-                                className="p-1.5 rounded bg-[#040a12] border border-cyan-900/70 text-zinc-300 hover:text-amber-200 hover:border-amber-500/60 cursor-pointer"
-                                title="Inspeccionar flota"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+            <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 custom-scrollbar">
+              <FleetCardsBoard
+                fleets={fleetBoardRecords}
+                hasFleetLicense={hasFleetLicenseAccess}
+                licenseCount={fleetLicenseCount}
+                onCreateFleet={handleOpenCreateFleetModal}
+                onObtainLicense={() => {
+                  playSfx(660);
+                  notifyRef.current?.(
+                    '🛒 OBTÉN LA LICENCIA DE FLOTA (ID #7) EN EL MARKETPLACE O SECCIÓN DE CANJE.'
+                  );
+                }}
+                onToggleFavorite={toggleFleetFavorite}
+                onEditFleet={(fleetId) => {
+                  playSfx(660);
+                  const target = fleetBoardRecords.find((f) => f.id === fleetId);
+                  notifyRef.current?.(
+                    `🛠️ FLOTA "${target?.name || fleetId}": USA EXPEDICIONES PARA DESPLEGAR O CREA UNA NUEVA CON + CREAR FLOTA.`
+                  );
+                }}
+                onDispatchExpedition={async (fleetId, mode) => {
+                  playSfx(880);
+                  const target = fleetBoardRecords.find((f) => f.id === fleetId);
+                  notifyRef.current?.(
+                    `🚀 FLOTA "${target?.name || fleetId}" SELECCIONADA PARA ${
+                      mode === 'MINING' ? 'MINERÍA' : 'EXPEDICIÓN'
+                    }.`
+                  );
+                }}
+                onNotify={(msg) => notifyRef.current?.(msg)}
+              />
             </div>
           ) : pageItems.length === 0 ? (
             <div className="flex-1 flex items-center justify-center bg-[#04080e]/70 border border-cyan-500/20 rounded-lg p-8 text-[9px] text-zinc-500 uppercase tracking-widest">
@@ -2049,78 +1661,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
           </motion.div>
         )}
 
-        {inspectedFleet && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setInspectedFleet(null)}
-            className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3"
-          >
-            <motion.div
-              initial={{ scale: 0.96, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.96, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg max-h-[85vh] bg-[#060f19] border border-cyan-400/50 rounded-xl p-4 flex flex-col gap-3 font-mono overflow-hidden"
-            >
-              <div className="flex items-center justify-between border-b border-cyan-500/25 pb-2">
-                <div>
-                  <h3 className="text-xs font-black text-white uppercase">
-                    {inspectedFleet.name}
-                  </h3>
-                  <p className="text-[8.5px] text-cyan-300 uppercase">
-                    ACTIVOS ASIGNADOS ({inspectedFleet.allSlots.length}) • POTENCIA{' '}
-                    {inspectedFleet.power.toLocaleString()}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setInspectedFleet(null)}
-                  className="p-1.5 rounded bg-[#0a1826] border border-cyan-500/30 text-zinc-400 hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="flex-1 overflow-y-auto custom-scrollbar grid grid-cols-2 gap-2">
-                {inspectedFleet.allSlots.map((slot: any, idx: number) => (
-                  <div
-                    key={`${inspectedFleet.id}-detail-${idx}`}
-                    className="bg-[#040a12] border border-cyan-900/60 rounded-lg p-2 flex items-center gap-2"
-                  >
-                    <div className="w-9 h-9 rounded bg-black/60 border border-cyan-500/25 flex items-center justify-center shrink-0">
-                      <CachedImage
-                        src={slot.imageUrl}
-                        fallbackSrc={FALLBACK_HOLOGRAM_SVG}
-                        alt={slot.name}
-                        className="max-h-full max-w-full object-contain"
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[8.5px] font-black text-white uppercase truncate">
-                        {slot.name}
-                      </div>
-                      <div className="text-[7.5px] text-cyan-300 uppercase">
-                        {slot.slotKind} • Nv.{slot.level}
-                        {slot.isMiningTool ? ' • MINERÍA' : ''}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setInspectedFleet(null)}
-                  className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-cyan-400 to-emerald-400 text-[#04080e] text-[8.5px] font-black uppercase cursor-pointer"
-                >
-                  CERRAR
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-
         {inspectedItem && (
           <motion.div
             initial={{ opacity: 0 }}
@@ -2170,6 +1710,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ triggerNotificatio
               <p className="text-[9px] text-zinc-300 leading-relaxed">
                 {inspectedItem.description}
               </p>
+
+              {inspectedItem.isTradeable === false && (
+                <div className="bg-amber-950/40 border border-amber-500/40 rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-[8.5px] font-bold text-amber-200 uppercase">
+                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>ACTIVO NO COMERCIABLE NI TRANSFERIBLE</span>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[8.5px]">
                 <div className="bg-[#07111a] border border-cyan-500/20 rounded px-2.5 py-1.5 flex justify-between">

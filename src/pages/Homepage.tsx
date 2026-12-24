@@ -377,33 +377,54 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
     let handleCloseFlightsModal: (() => void) | null = null;
     let lastRealtimeProfileMs = 0;
     let lastRealtimeExpMs = 0;
+    let profileInFlight = false;
+    let profileFailures = 0;
+    let profileRetryBlockedUntil = 0;
     let isMounted = true;
 
     const loadUserProfile = async (userId: string) => {
-      const cols =
-        homepageProfileFallbackLevel === 0
-          ? USER_PROFILES_HUD_COLUMNS
-          : USER_PROFILES_MINIMAL_COLUMNS;
+      const nowMs = Date.now();
+      if (profileInFlight || nowMs < profileRetryBlockedUntil) return;
+      profileInFlight = true;
+      try {
+        const cols =
+          homepageProfileFallbackLevel === 0
+            ? USER_PROFILES_HUD_COLUMNS
+            : USER_PROFILES_MINIMAL_COLUMNS;
 
-      const { data: rawProfile, error: profErr } = await supabase
-        .from('user_profiles')
-        .select(cols)
-        .eq('id', userId)
-        .maybeSingle();
-
-      let profile: any = rawProfile;
-
-      if (profErr && homepageProfileFallbackLevel === 0) {
-        homepageProfileFallbackLevel = 1;
-        const { data: safeProfile } = await supabase
+        const { data: rawProfile, error: profErr } = await supabase
           .from('user_profiles')
-          .select(USER_PROFILES_MINIMAL_COLUMNS)
+          .select(cols)
           .eq('id', userId)
           .maybeSingle();
-        profile = safeProfile;
-      }
 
-      if (profile && isMounted) {
+        let profile: any = rawProfile;
+
+        if (profErr && homepageProfileFallbackLevel === 0) {
+          homepageProfileFallbackLevel = 1;
+          const { data: safeProfile, error: safeErr } = await supabase
+            .from('user_profiles')
+            .select(USER_PROFILES_MINIMAL_COLUMNS)
+            .eq('id', userId)
+            .maybeSingle();
+          if (safeErr) {
+            profileFailures += 1;
+            profileRetryBlockedUntil =
+              Date.now() + Math.min(300000, 15000 * Math.pow(2, profileFailures));
+            return;
+          }
+          profile = safeProfile;
+        } else if (profErr) {
+          profileFailures += 1;
+          profileRetryBlockedUntil =
+            Date.now() + Math.min(300000, 15000 * Math.pow(2, profileFailures));
+          return;
+        }
+
+        profileFailures = 0;
+        profileRetryBlockedUntil = 0;
+
+        if (profile && isMounted) {
         if (profile.avatar_url) {
           const validUrl = resolveAvatarUrl(profile.avatar_url);
           setCurrentAvatarUrl(validUrl);
@@ -453,6 +474,9 @@ export const Homepage: React.FC<HomepageProps> = ({ user, onLogout }) => {
             if (isMounted) setEconomyTelemetry(tel);
           })
           .catch(() => {});
+      }
+      } finally {
+        profileInFlight = false;
       }
     };
 

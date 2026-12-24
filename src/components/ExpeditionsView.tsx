@@ -1263,6 +1263,18 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
           seed?.effect ??
           seed?.skill_bonus ??
           0;
+        const rawExpImg = seed?.image_url || seed?.avatar_url || row.image_url;
+        const isLicenseSeven =
+          categoryType === 'Licencia' &&
+          (String(row.license_id ?? '').trim() === '7' ||
+            String(seed?.id ?? '').trim() === '7' ||
+            String(targetId ?? '').trim() === '7');
+        const isInvalidSevenExpImg =
+          isLicenseSeven &&
+          (!rawExpImg ||
+            /pub-xxxx\.r2\.dev|\/seed_licenses\/7\.(png|jpg|jpeg|webp)$/i.test(
+              String(rawExpImg)
+            ));
         list.push({
           id: String(row.id ?? targetId),
           seed_id: targetId,
@@ -1271,7 +1283,9 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
           rarity: seed?.rarity || 'Common',
           collection: seed?.company || seed?.collection || 'GD',
           is_nft: Boolean(seed?.is_nft),
-          image_url: resolveImageUrl(seed?.image_url || seed?.avatar_url || row.image_url),
+          image_url: isInvalidSevenExpImg
+            ? 'https://pub-1bd09e3b60064904964a8775a482dc6d.r2.dev/seed_licenses/seed_licenses/33ade42a-17a7-4e53-8ced-0c7d70c597a9.webp'
+            : resolveImageUrl(rawExpImg),
           quantity: Number(row.quantity || row.amount || 1),
           level: Number(row.current_level || row.level || 1),
           effect: typeof rawBonus === 'number' ? rawBonus : parseFloat(rawBonus) || 0,

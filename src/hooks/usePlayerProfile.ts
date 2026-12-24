@@ -1,29 +1,47 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 
 export function usePlayerProfile() {
   const [userId, setUserId] = useState<string | null>(null);
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const inFlightRef = useRef<boolean>(false);
+  const fetchedUserIdRef = useRef<string | null>(null);
+  const retryCountRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Obtener el UUID real de Supabase Auth
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setUserId(session?.user?.id ?? null);
+      if (mountedRef.current) setUserId(session?.user?.id ?? null);
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUserId(session?.user?.id ?? null);
+      if (mountedRef.current) setUserId(session?.user?.id ?? null);
     });
     return () => subscription.unsubscribe();
   }, []);
 
-  const fetchProfile = useCallback(async () => {
+  const fetchProfile = useCallback(async (force = false) => {
     if (!userId) {
-      setProfile(null);
-      setLoading(false);
+      if (mountedRef.current) {
+        setProfile(null);
+        setLoading(false);
+      }
       return;
     }
 
+    if (inFlightRef.current) return;
+    if (!force && fetchedUserIdRef.current === userId) return;
+    if (!force && retryCountRef.current >= 2) return;
+
+    inFlightRef.current = true;
     try {
       const { data, error } = await supabase
         .from('user_profiles')
@@ -31,17 +49,27 @@ export function usePlayerProfile() {
         .eq('id', userId)
         .maybeSingle();
 
-      if (!error && data) {
+      if (error) {
+        retryCountRef.current += 1;
+        return;
+      }
+
+      fetchedUserIdRef.current = userId;
+      retryCountRef.current = 0;
+      if (data && mountedRef.current) {
         setProfile(data);
       }
     } catch (err) {
+      retryCountRef.current += 1;
       console.error("Error al cargar perfil de usuario:", err);
     } finally {
-      setLoading(false);
+      inFlightRef.current = false;
+      if (mountedRef.current) setLoading(false);
     }
   }, [userId]);
 
   useEffect(() => {
+    retryCountRef.current = 0;
     fetchProfile();
 
     if (!userId) return;
@@ -49,7 +77,9 @@ export function usePlayerProfile() {
     const channel = supabase
       .channel(`profile_rt_${userId}`)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'user_profiles', filter: `id=eq.${userId}` }, (payload) => {
-        setProfile(payload.new);
+        if (mountedRef.current && payload.new) {
+          setProfile(payload.new);
+        }
       })
       .subscribe();
 
@@ -58,5 +88,5 @@ export function usePlayerProfile() {
     };
   }, [userId, fetchProfile]);
 
-  return { profile, loading, refreshProfile: fetchProfile };
+  return { profile, loading, refreshProfile: () => fetchProfile(true) };
 }

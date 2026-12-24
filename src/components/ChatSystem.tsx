@@ -58,6 +58,11 @@ export const ChatSystem: React.FC<ChatSystemProps> = ({
   const lastSentTimeRef = useRef<number>(0);
   const isSendingRef = useRef<boolean>(false);
   const lastProfileFetchRef = useRef<number>(0);
+  const attemptedProfileIdsRef = useRef<Map<string, number>>(new Map());
+  const inFlightProfileIdsRef = useRef<Set<string>>(new Set());
+  const profilesMapRef = useRef<Record<string, UserProfileData>>({});
+  profilesMapRef.current = profilesMap;
+  const PROFILE_ATTEMPT_TTL_MS = 5 * 60 * 1000;
 
   const [activeDmPartner, setActiveDmPartner] = useState<DmPartner | null>(null);
   const [recentDmPartners, setRecentDmPartners] = useState<DmPartner[]>([]);
@@ -91,12 +96,24 @@ export const ChatSystem: React.FC<ChatSystemProps> = ({
   }, [activeChannel]);
 
   const fetchProfilesForIds = useCallback(async (idsToFetch?: string[]) => {
-    try {
-      const nowMs = Date.now();
-      if (!idsToFetch && nowMs - lastProfileFetchRef.current < PROFILE_REFRESH_COOLDOWN_MS) {
-        return;
-      }
+    const nowMs = Date.now();
+    if (!idsToFetch && nowMs - lastProfileFetchRef.current < PROFILE_REFRESH_COOLDOWN_MS) {
+      return;
+    }
 
+    const candidateIds = Array.from(new Set((idsToFetch || []).filter(Boolean))).filter((id) => {
+      if (inFlightProfileIdsRef.current.has(id)) return false;
+      const lastAttempt = attemptedProfileIdsRef.current.get(id);
+      if (lastAttempt && nowMs - lastAttempt < PROFILE_ATTEMPT_TTL_MS) return false;
+      return true;
+    });
+
+    if (idsToFetch && candidateIds.length === 0) {
+      return;
+    }
+
+    let requestedIds: string[] = [];
+    try {
       const { data: { session } } = await supabase.auth.getSession();
       const user = session?.user;
       const newMap: Record<string, UserProfileData> = {};
@@ -110,11 +127,26 @@ export const ChatSystem: React.FC<ChatSystemProps> = ({
         if (authName) setCurrentUserName(authName);
       }
 
-      const uniqueIds = Array.from(
-        new Set([...(idsToFetch || []), ...(user?.id ? [user.id] : [])].filter(Boolean))
-      ).slice(0, MAX_PROFILE_LOOKUP);
+      const selfIds =
+        user?.id &&
+        !inFlightProfileIdsRef.current.has(user.id) &&
+        (!attemptedProfileIdsRef.current.get(user.id) ||
+          nowMs - (attemptedProfileIdsRef.current.get(user.id) || 0) >= PROFILE_ATTEMPT_TTL_MS)
+          ? [user.id]
+          : [];
+
+      const uniqueIds = Array.from(new Set([...candidateIds, ...selfIds])).slice(
+        0,
+        MAX_PROFILE_LOOKUP
+      );
 
       if (uniqueIds.length === 0) return;
+
+      requestedIds = uniqueIds;
+      uniqueIds.forEach((id) => {
+        inFlightProfileIdsRef.current.add(id);
+        attemptedProfileIdsRef.current.set(id, nowMs);
+      });
 
       lastProfileFetchRef.current = nowMs;
       const { data, error } = await supabase
@@ -136,6 +168,8 @@ export const ChatSystem: React.FC<ChatSystemProps> = ({
       }
     } catch (err) {
       console.error('Error al sincronizar perfiles en chat:', err);
+    } finally {
+      requestedIds.forEach((id) => inFlightProfileIdsRef.current.delete(id));
     }
   }, []);
 
@@ -167,6 +201,7 @@ export const ChatSystem: React.FC<ChatSystemProps> = ({
         }));
       }
       if (currentUserId) {
+        attemptedProfileIdsRef.current.delete(currentUserId);
         fetchProfilesForIds([currentUserId]);
       }
     };
@@ -177,12 +212,19 @@ export const ChatSystem: React.FC<ChatSystemProps> = ({
 
   useEffect(() => {
     if (messages.length === 0) return;
+    const nowMs = Date.now();
     const senderIds = Array.from(new Set(messages.map((m) => m.user_id).filter(Boolean)));
-    const missingIds = senderIds.filter((id) => !profilesMap[id]);
+    const missingIds = senderIds.filter((id) => {
+      if (profilesMapRef.current[id]) return false;
+      if (inFlightProfileIdsRef.current.has(id)) return false;
+      const lastAttempt = attemptedProfileIdsRef.current.get(id);
+      if (lastAttempt && nowMs - lastAttempt < PROFILE_ATTEMPT_TTL_MS) return false;
+      return true;
+    });
     if (missingIds.length > 0) {
       fetchProfilesForIds(missingIds);
     }
-  }, [messages, profilesMap, fetchProfilesForIds]);
+  }, [messages, fetchProfilesForIds]);
 
   useEffect(() => {
     if (activeChannel === 'PRIVADO') {

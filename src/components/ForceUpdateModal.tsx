@@ -10,7 +10,8 @@ interface ForceUpdateModalProps {
 // ─── Helpers de entorno ───────────────────────────────────────────────────────
 
 const isTauriEnv = (): boolean =>
-  typeof window !== 'undefined' && '__TAURI__' in window;
+  typeof window !== 'undefined' &&
+  ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 
 const isAndroidEnv = (): boolean =>
   isTauriEnv() &&

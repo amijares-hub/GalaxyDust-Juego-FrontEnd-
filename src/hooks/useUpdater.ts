@@ -9,7 +9,10 @@ import { useEffect } from "react";
 export function useUpdater(): void {
   useEffect(() => {
     // Guard: solo ejecutar dentro de Tauri Desktop
-    if (typeof window === "undefined" || !("__TAURI__" in window)) {
+    if (
+      typeof window === "undefined" ||
+      (!("__TAURI_INTERNALS__" in window) && !("__TAURI__" in window))
+    ) {
       return;
     }
 

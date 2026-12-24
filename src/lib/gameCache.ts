@@ -186,11 +186,11 @@ export const getCachedSkillCatalogs = async (): Promise<SkillCatalogsCache> => {
         const [regRes, seedRes] = await Promise.all([
             supabase
                 .from('matrix_skills_registry')
-                .select('id, skill_key, category, target_stat, modifier_value, description')
+                .select('*')
                 .limit(200),
             supabase
                 .from('seed_skills')
-                .select('id, code, name, category, effect_type, effect_value, description')
+                .select('*')
                 .limit(200),
         ]);
 
