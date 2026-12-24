@@ -1,19 +1,19 @@
 {
-    "version":  "1.1.7",
-    "notes":  "Release oficial v1.1.7 (1_1_7) de Galaxy Dust Online: gating de Licencia de Flota (ID #7), creacion de flotas prearmadas con quema de licencia, rediseno completo de tarjetas FLEETS en Inventario, ajustes de UI movil horizontal y mejoras de estabilidad multiplataforma (Windows y Android).",
-    "pub_date":  "2026-12-23T21:54:47Z",
+    "version":  "1.1.8",
+    "notes":  "Release oficial v1.1.8 (1_1_8) de Galaxy Dust Online: nuevo diseno sci-fi de ventana de actualizacion, correccion de rutas R2 en assets y licencias, bloqueo no comerciable de Licencia de Flota (ID #7), eliminacion de bucle user_profiles y tarjetas FLEETS.",
+    "pub_date":  "2026-12-24T14:51:35Z",
     "platforms":  {
                       "windows-x86_64":  {
-                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSc055V1V0ZkI3THNJeFNPcmVQaVR1NXd2Z2w1UkxGenVsQTRwbDBsaTFqOE1xZHdnQmZMbGxDQ3hzZkF3QVJ2YkhHYks4Qm1xNEE1ZlFKU1dtR3E2bmx3elpLSzVlOXc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDYyMzI4CWZpbGU6R2FsYXh5RHVzdF8xLjEuN194NjQtc2V0dXAuZXhlCXZlcnNpb246MS4xLjcKV0J1ZEhLeXA4WXFjZ2NUUFRocWJ0R0s5V05udGJvNzZpU0lnZlprQXYyejBzazdaN2dJNlU3czQva1Q3K2ErTVZFUkRxcFNYRjNuUUZvMFVGQjNkRGc9PQo=",
-                                             "url":  "https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v1.1.7/GalaxyDust_1.1.7_x64-setup.exe"
+                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSc055V1V0ZkI3TGt6TGVRcDBuMnhjTUZUSENRQlUray9haUZvaHFVc3ZITTJod3ZUdUxDeEoxTll4ZjlDRGtod2lOWmNHZ0plaGx3b1FaQ0VoaWxGTWhCVGZkaXlkQmc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTIyMDg3CWZpbGU6R2FsYXh5RHVzdF8xLjEuOF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4xLjgKT3AvSDFiR25mTTl3NEQzL0hWTndqd2FFV2pubk5WbDNTRnNFUUxFbU5yM0puSzV6eS91eGk4bm9XT200WmRVemJ6b3JCSW9YeGVkS1ZlempPSnl5Q3c9PQo=",
+                                             "url":  "https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v1.1.8/GalaxyDust_1.1.8_x64-setup.exe"
                                          },
                       "x86_64-pc-windows-msvc":  {
-                                                     "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSc055V1V0ZkI3THNJeFNPcmVQaVR1NXd2Z2w1UkxGenVsQTRwbDBsaTFqOE1xZHdnQmZMbGxDQ3hzZkF3QVJ2YkhHYks4Qm1xNEE1ZlFKU1dtR3E2bmx3elpLSzVlOXc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDYyMzI4CWZpbGU6R2FsYXh5RHVzdF8xLjEuN194NjQtc2V0dXAuZXhlCXZlcnNpb246MS4xLjcKV0J1ZEhLeXA4WXFjZ2NUUFRocWJ0R0s5V05udGJvNzZpU0lnZlprQXYyejBzazdaN2dJNlU3czQva1Q3K2ErTVZFUkRxcFNYRjNuUUZvMFVGQjNkRGc9PQo=",
-                                                     "url":  "https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v1.1.7/GalaxyDust_1.1.7_x64-setup.exe"
+                                                     "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSc055V1V0ZkI3TGt6TGVRcDBuMnhjTUZUSENRQlUray9haUZvaHFVc3ZITTJod3ZUdUxDeEoxTll4ZjlDRGtod2lOWmNHZ0plaGx3b1FaQ0VoaWxGTWhCVGZkaXlkQmc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTIyMDg3CWZpbGU6R2FsYXh5RHVzdF8xLjEuOF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4xLjgKT3AvSDFiR25mTTl3NEQzL0hWTndqd2FFV2pubk5WbDNTRnNFUUxFbU5yM0puSzV6eS91eGk4bm9XT200WmRVemJ6b3JCSW9YeGVkS1ZlempPSnl5Q3c9PQo=",
+                                                     "url":  "https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v1.1.8/GalaxyDust_1.1.8_x64-setup.exe"
                                                  },
                       "android-aarch64":  {
                                               "signature":  "",
-                                              "url":  "https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v1.1.7/GalaxyDust_1.1.7.apk"
+                                              "url":  "https://github.com/amijares-hub/GalaxyDust-Juego-FrontEnd-/releases/download/v1.1.8/GalaxyDust_1.1.8.apk"
                                           }
                   }
 }

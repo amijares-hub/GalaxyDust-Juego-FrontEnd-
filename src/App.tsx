@@ -21,7 +21,12 @@ function AppContent() {
   const { user, logout, isInitializing, screen, showNewPasswordModal } = useAuth();
 
   // 3. Verificación de versión del cliente contra Supabase (app_system_config)
-  const { showUpdateModal, latestVersion } = useVersionCheck();
+  const {
+    showUpdateModal,
+    latestVersion,
+    isMandatoryUpdate,
+    dismissOptionalUpdate,
+  } = useVersionCheck();
   const [isPreloaderFinished, setIsPreloaderFinished] = useState(false);
   const [initTimeout, setInitTimeout] = useState(false);
 
@@ -83,7 +88,11 @@ function AppContent() {
   if (showUpdateModal) {
     return (
       <ErrorBoundary>
-        <ForceUpdateModal latestVersion={latestVersion} />
+        <ForceUpdateModal
+          latestVersion={latestVersion}
+          isMandatory={isMandatoryUpdate}
+          onDismiss={!isMandatoryUpdate ? dismissOptionalUpdate : undefined}
+        />
       </ErrorBoundary>
     );
   }

@@ -1,16 +1,18 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 
 // Versión actual del cliente — sincronizada con package.json / tauri.conf.json
-export const CLIENT_VERSION = '1.1.7';
+export const CLIENT_VERSION = '1.1.8';
+const OPTIONAL_DISMISS_KEY = 'gd_optional_update_dismissed_version';
 
 /**
  * Compara dos strings SemVer (MAJOR.MINOR.PATCH).
  * Retorna -1 si a < b, 0 si a === b, 1 si a > b.
  */
 function compareSemVer(a: string, b: string): number {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
+  if (!b || typeof b !== 'string') return 0;
+  const pa = a.replace(/^v/i, '').split('.').map(Number);
+  const pb = b.replace(/^v/i, '').split('.').map(Number);
   for (let i = 0; i < 3; i++) {
     const na = pa[i] ?? 0;
     const nb = pb[i] ?? 0;
@@ -23,17 +25,24 @@ function compareSemVer(a: string, b: string): number {
 interface VersionCheckResult {
   showUpdateModal: boolean;
   latestVersion: string;
+  isMandatoryUpdate: boolean;
+  isOptionalUpdate: boolean;
+  dismissOptionalUpdate: () => void;
   isMaintenance: boolean;
   maintenanceMessage: string;
 }
 
 export function useVersionCheck(): VersionCheckResult {
-  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [isMandatoryUpdate, setIsMandatoryUpdate] = useState(false);
+  const [isOptionalUpdate, setIsOptionalUpdate] = useState(false);
+  const [dismissedOptional, setDismissedOptional] = useState(false);
   const [latestVersion, setLatestVersion] = useState('');
   const [isMaintenance, setIsMaintenance] = useState(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState('');
 
   useEffect(() => {
+    let active = true;
+
     const checkVersion = async () => {
       const { data, error } = await supabase
         .from('app_system_config')
@@ -41,27 +50,71 @@ export function useVersionCheck(): VersionCheckResult {
         .eq('id', 1)
         .maybeSingle();
 
+      if (!active) return;
+
       if (error) {
         console.error('[useVersionCheck] Error consultando app_system_config:', error);
         return;
       }
       if (!data) return;
 
-      setLatestVersion(data.current_latest_version ?? '');
-      setIsMaintenance(data.is_maintenance ?? false);
-      setMaintenanceMessage(data.maintenance_message ?? '');
+      const targetLatest = String(data.current_latest_version ?? data.min_required_version ?? '').trim();
+      setLatestVersion(targetLatest);
+      setIsMaintenance(Boolean(data.is_maintenance));
+      setMaintenanceMessage(String(data.maintenance_message ?? ''));
 
-      if (compareSemVer(CLIENT_VERSION, data.min_required_version) < 0) {
+      const mandatory =
+        Boolean(data.min_required_version) &&
+        compareSemVer(CLIENT_VERSION, data.min_required_version) < 0;
+
+      const optional =
+        !mandatory &&
+        Boolean(targetLatest) &&
+        compareSemVer(CLIENT_VERSION, targetLatest) < 0;
+
+      if (mandatory) {
         console.warn(
           `[useVersionCheck] Versión obsoleta: cliente=${CLIENT_VERSION}, mínima requerida=${data.min_required_version}`
         );
-        setShowUpdateModal(true);
       }
+
+      let wasDismissed = false;
+      try {
+        wasDismissed =
+          Boolean(targetLatest) &&
+          sessionStorage.getItem(OPTIONAL_DISMISS_KEY) === targetLatest;
+      } catch {}
+
+      setIsMandatoryUpdate(mandatory);
+      setIsOptionalUpdate(optional);
+      setDismissedOptional(wasDismissed);
     };
 
-    checkVersion();
+    void checkVersion();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  return { showUpdateModal, latestVersion, isMaintenance, maintenanceMessage };
-}
+  const dismissOptionalUpdate = useCallback(() => {
+    if (isMandatoryUpdate) return;
+    setDismissedOptional(true);
+    try {
+      if (latestVersion) {
+        sessionStorage.setItem(OPTIONAL_DISMISS_KEY, latestVersion);
+      }
+    } catch {}
+  }, [isMandatoryUpdate, latestVersion]);
 
+  const showUpdateModal = isMandatoryUpdate || (isOptionalUpdate && !dismissedOptional);
+
+  return {
+    showUpdateModal,
+    latestVersion,
+    isMandatoryUpdate,
+    isOptionalUpdate,
+    dismissOptionalUpdate,
+    isMaintenance,
+    maintenanceMessage,
+  };
+}
