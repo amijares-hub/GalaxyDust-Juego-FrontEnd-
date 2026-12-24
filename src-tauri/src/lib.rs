@@ -1,5 +1,43 @@
 use tauri::Manager;
 
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim().to_string();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("URL inválida para apertura externa.".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &trimmed])
+            .spawn()
+            .map_err(|e| format!("No se pudo abrir el navegador: {}", e))?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&trimmed)
+            .spawn()
+            .map_err(|e| format!("No se pudo abrir el navegador: {}", e))?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&trimmed)
+            .spawn()
+            .map_err(|e| format!("No se pudo abrir el navegador: {}", e))?;
+        return Ok(());
+    }
+
+    #[allow(unreachable_code)]
+    Err("Apertura externa no soportada en esta plataforma.".to_string())
+}
+
 mod security {
     pub mod anti_debug;
     pub mod process_monitor;
@@ -46,6 +84,7 @@ pub fn run() {
     }
 
     builder
+        .invoke_handler(tauri::generate_handler![open_external_url])
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .run(tauri::generate_context!())

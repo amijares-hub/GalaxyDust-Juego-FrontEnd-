@@ -11,8 +11,11 @@ const OPTIONAL_DISMISS_KEY = 'gd_optional_update_dismissed_version';
  */
 function compareSemVer(a: string, b: string): number {
   if (!b || typeof b !== 'string') return 0;
-  const pa = a.replace(/^v/i, '').split('.').map(Number);
-  const pb = b.replace(/^v/i, '').split('.').map(Number);
+  const cleanA = String(a || '').trim().replace(/^v/i, '');
+  const cleanB = String(b || '').trim().replace(/^v/i, '');
+  if (!cleanA || !cleanB) return 0;
+  const pa = cleanA.split('.').map((s) => parseInt(s, 10) || 0);
+  const pb = cleanB.split('.').map((s) => parseInt(s, 10) || 0);
   for (let i = 0; i < 3; i++) {
     const na = pa[i] ?? 0;
     const nb = pb[i] ?? 0;

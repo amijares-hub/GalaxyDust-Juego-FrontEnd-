@@ -135,19 +135,47 @@ export const ForceUpdateModal: React.FC<ForceUpdateModalProps> = ({
     return () => ro.disconnect();
   }, [status, errorMsg, isMandatory]);
 
+  // ─── Apertura externa segura (Tauri Desktop + Web + Android) ─────────────
+  const openExternalDownloadUrl = async (url: string): Promise<void> => {
+    setErrorMsg('');
+    try {
+      if (isTauri && !isAndroid) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('open_external_url', { url });
+        return;
+      }
+
+      const opened = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        window.location.assign(url);
+      }
+    } catch (err: unknown) {
+      try {
+        const opened = window.open(url, '_blank', 'noopener,noreferrer');
+        if (opened) return;
+        window.location.assign(url);
+      } catch (fallbackErr: unknown) {
+        const msg =
+          fallbackErr instanceof Error
+            ? fallbackErr.message
+            : err instanceof Error
+            ? err.message
+            : String(err);
+        setStatus('error');
+        setErrorMsg(`No se pudo abrir la descarga (${url}): ${msg}`);
+      }
+    }
+  };
+
   // ─── Handler Android ──────────────────────────────────────────────────────
   const handleAndroidUpdate = (): void => {
     const apkUrl = buildApkUrl(cleanTargetVersion);
     setStatus('redirecting');
     setProgress(45);
     setErrorMsg('');
-    try {
-      window.location.href = apkUrl;
-    } catch (e) {
-      console.error('[ForceUpdateModal/Android] Error:', e);
-      window.open(apkUrl, '_blank', 'noopener,noreferrer');
-    }
-    window.setTimeout(() => setStatus('idle'), 3000);
+    void openExternalDownloadUrl(apkUrl).finally(() => {
+      window.setTimeout(() => setStatus('idle'), 3000);
+    });
   };
 
   // ─── Handler Windows (OTA nativo Tauri) ───────────────────────────────────
@@ -448,7 +476,33 @@ export const ForceUpdateModal: React.FC<ForceUpdateModalProps> = ({
 
             {status === 'error' && (
               <div className="gd-upd-err">
-                ⚠ {errorMsg || 'No se pudo completar la actualización automática.'}
+                <div>
+                  ⚠ {errorMsg || 'No se pudo completar la actualización automática.'}
+                </div>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+                  <button
+                    type="button"
+                    className="gd-upd-lt"
+                    style={{ padding: '7px 12px', fontSize: '9px' }}
+                    onClick={() =>
+                      void openExternalDownloadUrl(
+                        isAndroid
+                          ? buildApkUrl(cleanTargetVersion)
+                          : buildExeUrl(cleanTargetVersion)
+                      )
+                    }
+                  >
+                    {isAndroid ? 'Descargar APK directo' : 'Descargar instalador (.exe)'}
+                  </button>
+                  <button
+                    type="button"
+                    className="gd-upd-lt"
+                    style={{ padding: '7px 12px', fontSize: '9px' }}
+                    onClick={() => void handleWebUpdate()}
+                  >
+                    Limpiar caché y recargar
+                  </button>
+                </div>
               </div>
             )}
 
@@ -475,6 +529,10 @@ export const ForceUpdateModal: React.FC<ForceUpdateModalProps> = ({
                   href={buildApkUrl(cleanTargetVersion)}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void openExternalDownloadUrl(buildApkUrl(cleanTargetVersion));
+                  }}
                 >
                   <ExternalLink className="w-3 h-3" />
                   DESCARGAR GalaxyDust_{cleanTargetVersion}.apk
@@ -484,6 +542,10 @@ export const ForceUpdateModal: React.FC<ForceUpdateModalProps> = ({
                   href={buildExeUrl(cleanTargetVersion)}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void openExternalDownloadUrl(buildExeUrl(cleanTargetVersion));
+                  }}
                 >
                   <ExternalLink className="w-3 h-3" />
                   DESCARGAR INSTALADOR WINDOWS (v{cleanTargetVersion})
